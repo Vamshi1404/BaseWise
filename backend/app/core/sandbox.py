@@ -85,11 +85,11 @@ def run_in_sandbox(
         with Sandbox(api_key=settings.e2b_api_key, timeout=timeout_seconds) as sandbox:
             sandbox_id = getattr(sandbox, "sandbox_id", "unknown")
 
-            # Install DB driver inside sandbox (psycopg2-binary for Postgres, pymysql for MySQL).
+            # Generated analysis may use either PostgreSQL driver; install both.
             # The sandbox is DATA COMPUTATION only — no matplotlib, so analysis code can never
             # produce chart images (the frontend renders charts from the returned JSON spec).
             sandbox.commands.run(
-                "pip install psycopg2-binary sqlalchemy pandas pymysql -q"
+                "pip install psycopg2-binary 'psycopg[binary]' sqlalchemy pandas pymysql -q"
             )
 
             # Inject connection URL as env var — never as a string literal in code.
