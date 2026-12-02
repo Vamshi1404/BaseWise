@@ -11,9 +11,10 @@ import {
 interface TreemapTooltipProps {
   active?: boolean;
   payload?: any[];
+  valueKey: string;
 }
 
-const TreemapTooltip: React.FC<TreemapTooltipProps> = ({ active, payload }) => {
+const TreemapTooltip: React.FC<TreemapTooltipProps> = ({ active, payload, valueKey }) => {
   if (!active || !payload || payload.length === 0) return null;
   const d = payload[0]?.payload ?? {};
   return (
@@ -23,7 +24,7 @@ const TreemapTooltip: React.FC<TreemapTooltipProps> = ({ active, payload }) => {
         <div className="chart-tooltip-row">
           <span className="chart-tooltip-dot" style={{ background: GRADIENTS[0].base }} />
           <span className="chart-tooltip-name">value</span>
-          <span className="chart-tooltip-value">{formatValue(d.value)}</span>
+          <span className="chart-tooltip-value">{formatValue(d[valueKey])}</span>
         </div>
       </div>
     </div>
@@ -39,6 +40,8 @@ interface TreemapCellProps {
   index?: number;
   name?: string;
   value?: number;
+  valueKey?: string;
+  [key: string]: unknown;
 }
 
 /* Custom cell: dark slate header for parent (depth 0) groups, themed gradient
@@ -52,6 +55,8 @@ const TreemapCell: React.FC<TreemapCellProps> = ({
   index,
   name,
   value,
+  valueKey = "value",
+  ...rest
 }) => {
   if (x == null || y == null || width == null || height == null || width <= 0 || height <= 0) {
     return null;
@@ -102,7 +107,7 @@ const TreemapCell: React.FC<TreemapCellProps> = ({
           fontFamily={CHART_FONT}
           textAnchor="start"
         >
-          {formatCompact(value)}
+          {formatCompact(value ?? rest[valueKey])}
         </text>
       )}
     </g>
@@ -126,12 +131,12 @@ export const TreemapViz: React.FC<TreemapVizProps> = ({ spec }) => {
       dataKey={valueKey}
       nameKey="name"
       stroke="#0B0F17"
-      content={<TreemapCell />}
+      content={<TreemapCell valueKey={valueKey} />}
       isAnimationActive
       animationDuration={750}
       animationEasing="ease-out"
     >
-      <Tooltip content={<TreemapTooltip />} />
+      <Tooltip content={<TreemapTooltip valueKey={valueKey} />} />
     </Treemap>
   );
 };

@@ -79,9 +79,10 @@ export const QueryResultTable: React.FC<QueryResultTableProps> = ({
   };
 
   const exportCsv = () => {
-    const header = columns.join(',');
+    const csvCell = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const header = columns.map(csvCell).join(',');
     const body = rows
-      .map((r) => columns.map((c) => JSON.stringify(r[c] ?? '')).join(','))
+      .map((r) => columns.map((c) => csvCell(r[c])).join(','))
       .join('\n');
     const blob = new Blob([`${header}\n${body}`], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -89,6 +90,7 @@ export const QueryResultTable: React.FC<QueryResultTableProps> = ({
     a.href = url;
     a.download = `query_result_${Date.now()}.csv`;
     a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -100,6 +102,7 @@ export const QueryResultTable: React.FC<QueryResultTableProps> = ({
           <input
             type="text"
             placeholder="Filter results..."
+            aria-label="Filter results"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500/50"
@@ -130,13 +133,13 @@ export const QueryResultTable: React.FC<QueryResultTableProps> = ({
               {columns.map((col) => (
                 <th
                   key={col}
-                  onClick={() => handleSort(col)}
-                  className="px-4 py-2.5 font-semibold cursor-pointer hover:text-cyan-400 select-none transition-colors"
+                  aria-sort={sortCol === col ? (sortAsc ? 'ascending' : 'descending') : 'none'}
+                  className="px-4 py-2.5 font-semibold select-none"
                 >
-                  <div className="flex items-center space-x-1">
+                  <button type="button" onClick={() => handleSort(col)} className="flex items-center space-x-1 hover:text-[#e5cc98]">
                     <span>{col}</span>
-                    <ArrowUpDown className="w-3 h-3 text-slate-600" />
-                  </div>
+                    <ArrowUpDown className="w-3 h-3 text-slate-500" />
+                  </button>
                 </th>
               ))}
             </tr>

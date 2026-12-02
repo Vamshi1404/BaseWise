@@ -1,7 +1,10 @@
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 from app.database import get_db
 from app.models.models import User, LinkedDatabase, SchemaCache
@@ -45,9 +48,17 @@ async def link_database(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    # Reject web URLs before passing them to SQLAlchemy's database driver.
+    try:
+        parsed_url = make_url(body.connection_url.strip())
+    except ArgumentError:
+        raise HTTPException(status_code=400, detail="Enter a valid PostgreSQL connection string beginning with postgresql://.")
+    if body.db_type == "postgres" and (parsed_url.drivername not in {"postgresql", "postgres", "postgresql+psycopg2"} or not parsed_url.host):
+        raise HTTPException(status_code=400, detail="Enter a PostgreSQL connection string beginning with postgresql://, not a Supabase HTTPS project URL.")
+
     # Verify connection before storing
     try:
-        schema = extract_schema(body.connection_url)
+        schema = await run_in_threadpool(extract_schema, body.connection_url)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not connect to database: {exc}")
 
@@ -123,7 +134,7 @@ async def test_connection(
     connection_url = decrypt_credentials(linked_db.encrypted_credentials)
 
     try:
-        extract_schema(connection_url)
+        await run_in_threadpool(extract_schema, connection_url)
         return ConnectionTestResponse(status="success", message="Connection successful")
     except Exception as exc:
         return ConnectionTestResponse(status="failed", message=str(exc))
@@ -183,7 +194,7 @@ async def _get_linked_db(db_id: str, current_user: User, db: AsyncSession) -> Li
 async def _refresh_schema(linked_db: LinkedDatabase, db: AsyncSession) -> SchemaResponse:
     connection_url = decrypt_credentials(linked_db.encrypted_credentials)
     try:
-        schema = extract_schema(connection_url)
+        schema = await run_in_threadpool(extract_schema, connection_url)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Schema extraction failed: {exc}")
 

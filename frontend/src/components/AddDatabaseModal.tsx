@@ -1,159 +1,98 @@
-import React, { useState } from 'react';
-import { X, Lock, Database, Sparkles, Loader2 } from 'lucide-react';
-import { dbApi } from '../api/client';
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, ArrowRight, CircleHelp, Database, LockKeyhole, X } from 'lucide-react';
+import { dbApi, supabaseOAuthApi } from '../api/client';
+import type { SupabaseProject } from '../api/client';
 import type { LinkedDatabase } from '../types';
 
-interface AddDatabaseModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  onSuccess: (newDb: LinkedDatabase) => void;
-}
+interface Props { isOpen: boolean; onClose: () => void; onSuccess: (db: LinkedDatabase) => void; supabaseProjects: SupabaseProject[] | null; supabaseError: string | null; }
+type View = 'providers' | 'manual' | 'choices';
 
-export const AddDatabaseModal: React.FC<AddDatabaseModalProps> = ({
-  isOpen,
-  onClose,
-  onSuccess,
-}) => {
-  const [displayName, setDisplayName] = useState('');
-  const [connectionUrl, setConnectionUrl] = useState('');
-  const [dbType, setDbType] = useState('postgres');
+export const AddDatabaseModal: React.FC<Props> = ({ isOpen, onClose, onSuccess, supabaseProjects, supabaseError }) => {
+  const [view, setView] = useState<View>('providers');
+  const [help, setHelp] = useState(false);
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('');
+  const [selectedRef, setSelectedRef] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const project = supabaseProjects?.find(p => p.ref === selectedRef);
 
+  useEffect(() => { if (!isOpen) { setView('providers'); setHelp(false); setError(null); setPassword(''); setUrl(''); setName(''); setSelectedRef(''); } }, [isOpen]);
   if (!isOpen) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!displayName.trim() || !connectionUrl.trim()) {
-      setError('Please fill in all fields.');
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-
+  const startSupabase = async () => {
+    setError(null); setLoading(true);
     try {
-      const res = await dbApi.link({
-        display_name: displayName.trim(),
-        connection_url: connectionUrl.trim(),
-        db_type: dbType,
-      });
-      onSuccess(res.data);
-      onClose();
-      setDisplayName('');
-      setConnectionUrl('');
-    } catch (err: any) {
-      setError(err.response?.data?.detail || 'Failed to connect and link database.');
-    } finally {
-      setLoading(false);
-    }
+      const { data } = await supabaseOAuthApi.config();
+      if (!data.configured) throw new Error('Supabase sign-in is not configured on this server. Ask the BaseWise administrator to set up OAuth.');
+      const random = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, '0')).join('');
+      const verifier = random(), state = random();
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+      const challenge = btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      sessionStorage.setItem('basewise_supabase_oauth', JSON.stringify({ state, verifier, created: Date.now() }));
+      const params = new URLSearchParams({ client_id: data.client_id, redirect_uri: data.redirect_uri, response_type: 'code', state, code_challenge: challenge, code_challenge_method: 'S256' });
+      window.location.assign(`https://api.supabase.com/v1/oauth/authorize?${params}`);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Could not open Supabase. Try again.'); setLoading(false); }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
-      <div className="relative w-full max-w-lg glass-panel rounded-3xl p-8 border border-slate-700 shadow-2xl shadow-cyan-500/10">
-        <button
-          onClick={onClose}
-          className="absolute top-6 right-6 p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-        >
-          <X className="w-5 h-5" />
-        </button>
+  const connectProject = async (event: React.FormEvent) => {
+    event.preventDefault(); setError(null);
+    if (!project || !password) { setError('Choose a project and enter its database password.'); return; }
+    if (!project.pooler_host || !/^[a-z0-9-]+\.pooler\.supabase\.com$/i.test(project.pooler_host) || !/^[a-z0-9-]+$/i.test(project.ref)) {
+      setError('Session pooler details were not returned. Reconnect Supabase to refresh project details, or use a manual connection string.'); return;
+    }
+    setLoading(true);
+    try {
+      const connection = `postgresql://postgres.${project.ref}:${encodeURIComponent(password)}@${project.pooler_host}:5432/postgres`;
+      const result = await dbApi.link({ display_name: project.name, connection_url: connection, db_type: 'postgres' });
+      setPassword(''); onSuccess(result.data); onClose();
+    } catch { setError('Could not connect. Check the database password and try again. If the project password was recently changed, wait a moment and retry.'); }
+    finally { setLoading(false); }
+  };
 
-        <div className="flex items-center space-x-3 mb-6">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
-            <Database className="w-6 h-6 text-white" />
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-slate-100">Link Cloud Database</h2>
-            <p className="text-xs text-slate-400">
-              Credentials are encrypted at rest with Fernet symmetric encryption
-            </p>
-          </div>
-        </div>
+  const connectManual = async (event: React.FormEvent) => {
+    event.preventDefault(); setError(null);
+    if (!name.trim() || !url.trim()) { setError('Enter a name and connection string.'); return; }
+    if (!/^postgres(?:ql)?(?:\+psycopg2)?:\/\//i.test(url.trim())) { setError('Enter a PostgreSQL connection string beginning with postgresql://. Project URLs and API keys cannot be used here.'); return; }
+    setLoading(true);
+    try { const result = await dbApi.link({ display_name: name.trim(), connection_url: url.trim(), db_type: 'postgres' }); setUrl(''); onSuccess(result.data); onClose(); }
+    catch { setError('Could not connect. Check the connection string, password, and database network access.'); }
+    finally { setLoading(false); }
+  };
 
-        {error && (
-          <div className="mb-6 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-5">
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
-              Database Type
-            </label>
-            <select
-              value={dbType}
-              onChange={(e) => setDbType(e.target.value)}
-              className="w-full px-4 py-3 rounded-xl bg-slate-900/80 border border-slate-700 text-slate-200 text-sm focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
-            >
-              <option value="postgres">Supabase / PostgreSQL</option>
-              <option value="mysql">MySQL (Coming soon)</option>
-              <option value="sqlite">SQLite (Coming soon)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
-              Display Name
-            </label>
-            <input
-              type="text"
-              placeholder="e.g. Production Supabase DB"
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full px-4 py-3 rounded-xl bg-slate-900/80 border border-slate-700 text-slate-200 text-sm placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2 flex items-center justify-between">
-              <span>Connection URL</span>
-              <span className="text-[10px] text-cyan-400 flex items-center space-x-1">
-                <Lock className="w-3 h-3" />
-                <span>AES-256 Encrypted</span>
-              </span>
-            </label>
-            <input
-              type="password"
-              placeholder="postgresql://postgres.[ref]:[pass]@aws-0-[region].pooler.supabase.com:5432/postgres"
-              value={connectionUrl}
-              onChange={(e) => setConnectionUrl(e.target.value)}
-              className="w-full px-4 py-3 rounded-xl bg-slate-900/80 border border-slate-700 text-slate-200 text-xs font-mono placeholder-slate-600 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
-            />
-            <p className="mt-1.5 text-[11px] text-slate-500">
-              For Supabase, use the Session Mode pooler string (port 5432).
-            </p>
-          </div>
-
-          <div className="pt-2 flex items-center justify-end space-x-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200 transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={loading}
-              className="flex items-center space-x-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-white text-sm font-semibold shadow-lg shadow-cyan-500/25 hover:shadow-cyan-500/40 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Scanning Schema...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  <span>Connect & Link DB</span>
-                </>
-              )}
-            </button>
-          </div>
-        </form>
+  const isProject = !!supabaseProjects && view === 'providers';
+  return <div className="connection-overlay fixed inset-0 z-50 flex items-center justify-center p-4 animate-fade-in">
+    <div role="dialog" aria-modal="true" aria-labelledby="connection-title" className="connection-dialog provider-dialog relative w-full max-w-lg rounded-2xl p-6 sm:p-8">
+      <div className="connection-actions">
+        <button type="button" aria-label="Connection help" aria-expanded={help} onClick={() => setHelp(!help)}><CircleHelp size={19}/></button>
+        <button type="button" aria-label="Close dialog" onClick={onClose}><X size={19}/></button>
       </div>
+      {(view === 'manual' || isProject) && <button type="button" className="connection-back" onClick={() => { setView('choices'); setError(null); }}><ArrowLeft size={15}/> {isProject ? 'Choose another method' : 'Back'}</button>}
+      <div className="connection-kicker"><Database size={15}/> DATA CONNECTION</div>
+      <h2 id="connection-title" className="connection-title">{isProject ? 'Choose your project' : view === 'manual' ? 'Connect with a URL' : 'Connect your data'}</h2>
+      <p className="connection-description">{isProject ? 'Select a Supabase project and enter its database password.' : view === 'manual' ? 'Add a PostgreSQL database using its connection string.' : 'Choose where your database lives to get started.'}</p>
+      {help && <div className="connection-help" role="region" aria-label="Connection instructions"><strong>How to connect</strong>{isProject ? <ol><li>Choose the project you authorized.</li><li>Enter its database password, then select Connect project.</li><li>If the pooler is unavailable, enable Database read access and authorize again, or use a connection string.</li></ol> : view === 'manual' ? <ol><li>Open your database provider and copy its PostgreSQL connection string.</li><li>For Supabase, choose Connect ? Session pooler.</li><li>Replace the password placeholder and paste the completed string below.</li></ol> : <ol><li>Select Supabase and sign in to your account.</li><li>Approve the requested access and choose a project.</li><li>Enter the database password to complete the connection.</li></ol>}<p>Keep passwords and connection strings private.</p></div>}
+      {(error || supabaseError) && <div role="alert" className="connection-error">{error || supabaseError}</div>}
+      {isProject ? <form onSubmit={connectProject} className="connection-form">
+        <label>Project<select value={selectedRef} onChange={e => { setSelectedRef(e.target.value); setError(null); }} required><option value="">{supabaseProjects.length ? 'Select a project' : 'No accessible projects found'}</option>{supabaseProjects.map(p => <option key={p.ref} value={p.ref}>{p.name} ({p.region})</option>)}</select></label>
+        <label>Database password<input type="password" autoComplete="off" value={password} onChange={e => setPassword(e.target.value)} required placeholder="Enter your database password"/></label>
+        <p className="connection-hint"><LockKeyhole size={14}/> Your database password is required by Supabase and encrypted at rest.</p>
+        {project && !project.pooler_host && <div className="connection-warning"><p>{project.pooler_status === 'permission_denied' ? 'Supabase denied access to pooler settings. Reauthorize after checking the OAuth permissions.' : 'Pooler details could not be obtained. Reconnect Supabase to refresh them, or use the manual option.'}</p><button type="button" className="connection-retry" onClick={startSupabase} disabled={loading}>Reconnect Supabase</button></div>}
+        <button className="primary-button connection-submit" disabled={loading || !selectedRef || !project?.pooler_host}>{loading ? 'Connecting...' : 'Connect project'}<ArrowRight size={17}/></button>
+        <button type="button" className="connection-manual" onClick={() => { setView('manual'); setError(null); }}>Connect with API / URL instead <ArrowRight size={15}/></button>
+      </form> : view === 'manual' ? <form onSubmit={connectManual} className="connection-form">
+        <label>Display name<input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. My database" required /></label>
+        <label>PostgreSQL connection string<input type="password" autoComplete="off" value={url} onChange={e => setUrl(e.target.value)} placeholder="postgresql://..." required /></label>
+        <p className="connection-hint"><LockKeyhole size={14}/> Connection details are encrypted at rest.</p>
+        <button className="primary-button connection-submit" disabled={loading}>{loading ? 'Connecting...' : 'Connect database'}<ArrowRight size={17}/></button>
+      </form> : <>
+        <div className="provider-grid">
+          <button type="button" className="provider-option" disabled={loading} onClick={startSupabase}><span className="provider-icon supabase-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><path fill="currentColor" d="M13.1 1 3 13.2h7.4L9.9 23 21 9.9h-7.5z"/></svg></span><span><strong>Supabase</strong><small>Sign in and choose a project</small></span><ArrowRight size={17}/></button>
+          <div className="provider-option provider-disabled" aria-label="MySQL coming soon"><span className="provider-icon mysql-icon" aria-hidden="true">my<span>SQL</span></span><span><strong>MySQL</strong><small>Coming soon</small></span></div>
+        </div>
+        <div className="provider-footer"><span>Have a connection string?</span><button type="button" className="connection-manual" onClick={() => { setView('manual'); setError(null); }}>Connect with API / URL <ArrowRight size={15}/></button></div>
+      </>}
     </div>
-  );
+  </div>;
 };

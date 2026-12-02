@@ -5,10 +5,11 @@ import type { SchemaData, TableSchema } from '../types';
 interface SchemaViewerProps {
   schema: SchemaData | null;
   loading: boolean;
+  error: string | null;
   onRefresh: () => void;
 }
 
-export const SchemaViewer: React.FC<SchemaViewerProps> = ({ schema, loading, onRefresh }) => {
+export const SchemaViewer: React.FC<SchemaViewerProps> = ({ schema, loading, error, onRefresh }) => {
   const [search, setSearch] = useState('');
   const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({});
 
@@ -21,7 +22,7 @@ export const SchemaViewer: React.FC<SchemaViewerProps> = ({ schema, loading, onR
   ) || [];
 
   return (
-    <div className="h-full flex flex-col bg-[#0B0F17]/90 border-r border-slate-800/80 w-72 shrink-0 select-none">
+    <div className="h-full flex flex-col bg-[#111c22] border-r border-slate-800/80 w-72 shrink-0 select-none">
       <div className="p-4 border-b border-slate-800/80 flex items-center justify-between">
         <div className="flex items-center space-x-2">
           <Layers className="w-4 h-4 text-cyan-400" />
@@ -34,6 +35,7 @@ export const SchemaViewer: React.FC<SchemaViewerProps> = ({ schema, loading, onR
           disabled={loading}
           className="p-1.5 rounded-lg text-slate-400 hover:text-cyan-400 hover:bg-slate-800 transition-colors disabled:opacity-50"
           title="Refresh schema"
+          aria-label="Refresh schema"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
         </button>
@@ -45,6 +47,7 @@ export const SchemaViewer: React.FC<SchemaViewerProps> = ({ schema, loading, onR
           <input
             type="text"
             placeholder="Filter tables..."
+            aria-label="Filter tables"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500/50"
@@ -57,6 +60,8 @@ export const SchemaViewer: React.FC<SchemaViewerProps> = ({ schema, loading, onR
           <div className="p-4 text-center text-xs text-slate-500 animate-pulse">
             Loading schema...
           </div>
+        ) : error ? (
+          <div role="alert" className="schema-error"><strong>Unable to load tables</strong><p>{error}</p><button onClick={onRefresh}>Try again</button></div>
         ) : filteredTables.length === 0 ? (
           <div className="p-4 text-center text-xs text-slate-500">
             No tables found
@@ -92,6 +97,7 @@ const TableItem: React.FC<{
     <div className="rounded-lg overflow-hidden transition-colors">
       <button
         onClick={onToggle}
+        aria-expanded={isExpanded}
         className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800/50 hover:text-white rounded-lg transition-colors group"
       >
         <div className="flex items-center space-x-2 truncate">

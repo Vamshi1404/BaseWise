@@ -85,7 +85,7 @@ BaseWise/
 ### Prerequisites
 
 - Python 3.11+
-- Node.js 20+
+- Node.js 20.19+ or 22.12+ (Vite 8 requirement)
 - Free accounts: [Groq](https://console.groq.com/keys) (LLM key), [Google AI Studio](https://aistudio.google.com/apikey) (fallback key), [E2B](https://e2b.dev) (sandbox key), and a [Supabase](https://supabase.com) Postgres database.
 
 ### 1. Set up the database
@@ -100,7 +100,7 @@ BaseWise/
 cd backend
 python -m venv .venv
 .venv\Scripts\activate        # Windows — on macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 
 copy .env.example .env        # Windows — on macOS/Linux: cp .env.example .env
 # then fill in DATABASE_URL, FERNET_KEY, JWT_SECRET, GROQ_API_KEY, GEMINI_API_KEY, E2B_API_KEY
@@ -121,7 +121,9 @@ npm install
 npm run dev
 ```
 
-The app opens at `http://localhost:5173` and talks to the backend via `VITE_API_BASE_URL` (defaults to `http://localhost:8001/api/v1` — override in `frontend/.env`).
+Open the URL printed by Vite, usually `http://localhost:5173`. The frontend uses `VITE_API_BASE_URL`, which defaults to `http://localhost:8001/api/v1`; override it in `frontend/.env` if needed. Restart Vite after changing the variable.
+
+The backend allows `http://localhost:5173` by default. If you use a different origin, such as `http://127.0.0.1:5173`, add that exact origin to `ALLOWED_ORIGINS` in `backend/.env` and restart the backend. The API health endpoint is `http://localhost:8001/health`.
 
 ### Environment Variables (backend `.env`)
 
@@ -142,6 +144,12 @@ The app opens at `http://localhost:5173` and talks to the backend via `VITE_API_
 | `QUERY_ROUTER_ESCALATION` | `true` to spend one small LLM call when the intent classifier is ambiguous |
 
 > Note: model names and free-tier limits change frequently. Verify current availability with `python scripts/test_models.py` before relying on a specific model.
+
+## Connect with Supabase (optional)
+
+Create an OAuth app in your Supabase organization's OAuth Apps settings and register `http://localhost:5173/` as its redirect URI for local use. Set `SUPABASE_OAUTH_CLIENT_ID`, `SUPABASE_OAUTH_CLIENT_SECRET`, and `SUPABASE_OAUTH_REDIRECT_URI` in `backend/.env`, then restart the backend. Configure project-read and database-read access where available and review the permissions shown on Supabase's consent screen. See the [Supabase integration guide](https://supabase.com/docs/guides/integrations/build-a-supabase-oauth-integration) for publication and permission requirements.
+
+After authorization, select a project and enter its database password. Supabase does not return existing database passwords via OAuth. BaseWise uses the project's shared session-pooler endpoint when Supabase supplies its details. If those details are unavailable, grant Database read access and authorize again, or use the manual connection option. Supabase management tokens are not persisted.
 
 ## How the NL→SQL Pipeline Works
 
@@ -178,15 +186,23 @@ Entered explicitly per database from the workspace UI (separate conversation thr
 
 ## Testing
 
-```bash
-# Backend (pytest)
-cd backend
-pytest
+Run these commands from separate terminals with the backend virtual environment activated:
 
-# Frontend (lint)
+```bash
+# Backend: pytest is a development dependency and is not in requirements.txt
+cd backend
+python -m pip install pytest pytest-asyncio
+python -m pytest
+```
+
+```bash
+# Frontend
 cd frontend
 npm run lint
+npm run build
 ```
+
+For an interactive check, start both servers, open the frontend, sign in or register, and link a **test** PostgreSQL database. Check schema loading, query and analysis messages, chart rendering, and switching modes. The chart preview at `http://localhost:5173/#/chart-preview` displays sample charts without signing in or connecting a database. A running server and a passing build do not by themselves verify the live database, LLM, or E2B integrations.
 
 ## Deployment
 

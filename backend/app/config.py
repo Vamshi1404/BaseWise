@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     # strictly heuristic (ambiguous input then defaults to the full pipeline).
     query_router_escalation: bool = True
 
+    # Optional Supabase Management OAuth app
+    supabase_oauth_client_id: str = ""
+    supabase_oauth_client_secret: str = ""
+    supabase_oauth_redirect_uri: str = "http://localhost:5173/"
+
     # E2B
     e2b_api_key: str
 

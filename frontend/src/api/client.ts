@@ -59,6 +59,12 @@ export const authApi = {
   me: () => api.get<User>('/auth/me'),
 };
 
+export interface SupabaseProject { ref: string; name: string; region: string; pooler_host: string | null; pooler_status?: 'available' | 'permission_denied' | 'service_error' | 'unavailable' }
+export const supabaseOAuthApi = {
+  config: () => api.get<{ configured: boolean; client_id: string; redirect_uri: string }>('/integrations/supabase/config'),
+  projects: (code: string, code_verifier: string) => api.post<SupabaseProject[]>('/integrations/supabase/projects', { code, code_verifier }),
+};
+
 // --- Database APIs ---
 export const dbApi = {
   list: () => api.get<LinkedDatabase[]>('/databases'),
@@ -106,9 +112,10 @@ export const convApi = {
           throw new Error(`HTTP error ${response.status}`);
         }
         const reader = response.body?.getReader();
-        if (!reader) return;
+        if (!reader) throw new Error('The server returned an empty stream');
         const decoder = new TextDecoder();
         let buffer = '';
+        let completed = false;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -139,8 +146,10 @@ export const convApi = {
               } else if (event === 'token') {
                 onToken(data.delta ?? '');
               } else if (event === 'result') {
+                completed = true;
                 onResult(data);
               } else if (event === 'error') {
+                completed = true;
                 onError(data.message);
               }
             } catch (e) {
@@ -148,6 +157,7 @@ export const convApi = {
             }
           }
         }
+        if (!completed) throw new Error('The connection ended before a result was received');
       })
       .catch((err) => {
         if (err.name !== 'AbortError') {
@@ -197,9 +207,10 @@ export const analysisApi = {
           throw new Error(`HTTP error ${response.status}`);
         }
         const reader = response.body?.getReader();
-        if (!reader) return;
+        if (!reader) throw new Error('The server returned an empty stream');
         const decoder = new TextDecoder();
         let buffer = '';
+        let completed = false;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -223,8 +234,10 @@ export const analysisApi = {
               if (event === 'status') {
                 onStatus(data.message);
               } else if (event === 'result') {
+                completed = true;
                 onResult(data);
               } else if (event === 'error') {
+                completed = true;
                 onError(data.message);
               }
             } catch (e) {
@@ -232,6 +245,7 @@ export const analysisApi = {
             }
           }
         }
+        if (!completed) throw new Error('The connection ended before a result was received');
       })
       .catch((err) => {
         if (err.name !== 'AbortError') {

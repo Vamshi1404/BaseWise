@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { authApi } from './api/client';
+import { authApi, supabaseOAuthApi } from './api/client';
+import type { SupabaseProject } from './api/client';
 import type { User, LinkedDatabase } from './types';
 import { Navbar } from './components/Navbar';
 import { LoginPage } from './pages/LoginPage';
@@ -15,6 +16,8 @@ export const App: React.FC = () => {
   const [mode, setMode] = useState<'query' | 'analysis'>('query');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [supabaseProjects, setSupabaseProjects] = useState<SupabaseProject[] | null>(null);
+  const [supabaseError, setSupabaseError] = useState<string | null>(null);
 
   const checkAuth = () => {
     const token = localStorage.getItem('access_token');
@@ -33,6 +36,25 @@ export const App: React.FC = () => {
   useEffect(() => {
     checkAuth();
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('code') && !params.has('error')) return;
+    const saved = sessionStorage.getItem('basewise_supabase_oauth');
+    if (!saved) return;
+    sessionStorage.removeItem('basewise_supabase_oauth');
+    window.history.replaceState({}, '', window.location.pathname);
+    setIsAddModalOpen(true);
+    try {
+      const session = JSON.parse(saved);
+      if (params.get('state') !== session.state || Date.now() - session.created > 600000) throw new Error('Authorization session is invalid or expired. Please connect again.');
+      if (params.get('error')) throw new Error('Supabase authorization was cancelled or denied.');
+      const code = params.get('code');
+      if (!code) throw new Error('Supabase did not return an authorization code.');
+      supabaseOAuthApi.projects(code, session.verifier).then(res => setSupabaseProjects(res.data)).catch(() => setSupabaseError('Could not retrieve Supabase projects. Please connect again.'));
+    } catch (err) { setSupabaseError(err instanceof Error ? err.message : 'Authorization failed.'); }
+  }, [user]);
 
   const handleLogout = () => {
     localStorage.removeItem('access_token');
@@ -64,7 +86,7 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#0B0F17] text-slate-100 font-sans flex flex-col">
+    <div className="min-h-screen bg-[#141514] text-slate-100 font-sans flex flex-col">
       <Navbar
         user={user}
         activeDb={activeDb}
@@ -90,7 +112,9 @@ export const App: React.FC = () => {
 
       <AddDatabaseModal
         isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
+        onClose={() => { setIsAddModalOpen(false); setSupabaseProjects(null); setSupabaseError(null); }}
+        supabaseProjects={supabaseProjects}
+        supabaseError={supabaseError}
         onSuccess={(newDb) => setActiveDb(newDb)}
       />
     </div>

@@ -10,35 +10,10 @@ export interface ChartColor {
 }
 
 /** Solid palette — used for pie/donut slices and legend dots. */
-export const PALETTE: string[] = [
-  '#06B6D4', // cyan-500  (primary accent)
-  '#3B82F6', // blue-500  (primary accent)
-  '#8B5CF6', // violet-500 (analysis mode accent)
-  '#10B981', // emerald-500 (success)
-  '#F59E0B', // amber-500  (warning)
-  '#F43F5E', // rose-500   (danger)
-  '#6366F1', // indigo-500
-  '#14B8A6', // teal-500
-  '#0EA5E9', // sky-500
-  '#EC4899', // pink-500
-];
+export const PALETTE: string[] = ['#d6b77b', '#8fa9a0', '#9daac0', '#c48f82', '#a99cb5', '#8dabae', '#c2b1a1', '#a2b88f', '#cb9d6d', '#9e9f98'];
 
-/**
- * Vertical gradients per series: brighter shade at top fading into the base
- * color at the bottom — used for bar fills and line strokes.
- */
-export const GRADIENTS: ChartColor[] = [
-  { top: '#22D3EE', base: '#0891B2' }, // cyan-400  -> cyan-600
-  { top: '#60A5FA', base: '#2563EB' }, // blue-400  -> blue-600
-  { top: '#A78BFA', base: '#7C3AED' }, // violet-400 -> violet-600
-  { top: '#34D399', base: '#059669' }, // emerald-400 -> emerald-600
-  { top: '#FBBF24', base: '#D97706' }, // amber-400 -> amber-600
-  { top: '#FB7185', base: '#E11D48' }, // rose-400  -> rose-600
-  { top: '#818CF8', base: '#4F46E5' }, // indigo-400 -> indigo-600
-  { top: '#2DD4BF', base: '#0D9488' }, // teal-400  -> teal-600
-  { top: '#38BDF8', base: '#0284C7' }, // sky-400   -> sky-600
-  { top: '#F472B6', base: '#DB2777' }, // pink-400  -> pink-600
-];
+/** Flat series colors keep charts legible without decorative gradients. */
+export const GRADIENTS: ChartColor[] = PALETTE.map(color => ({ top: color, base: color }));
 
 export const CHART_FONT = "'Inter', system-ui, -apple-system, sans-serif";
 
@@ -48,7 +23,7 @@ export const GRID_COLOR = 'rgba(148, 163, 184, 0.10)';
 export const TOOLTIP_BG = 'rgba(15, 23, 42, 0.96)'; // slate-900
 export const TOOLTIP_BORDER = '#334155';            // slate-700
 
-const compactFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+const compactFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
 /** 1234 -> "1,234", 1.2M+, 45k style for axis ticks. */
 export function formatCompact(value: unknown): string {

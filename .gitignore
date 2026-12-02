@@ -43,3 +43,6 @@ lerna-debug.log*
 *.sln
 *.sw?
 .DS_Store
+
+# Local design skill checkout
+/garden-skills/

@@ -27,6 +27,7 @@ import {
   formatCompact,
   formatValue,
 } from './charts/chartTheme';
+import { QueryResultTable } from './QueryResultTable';
 import { ChartTooltip } from './charts/ChartTooltip';
 import { ScatterViz } from './charts/ScatterChart';
 import { FunnelViz } from './charts/FunnelChart';
@@ -151,14 +152,27 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({ spec }) => {
 
   if (!spec) return null;
 
-  const { type = 'bar', title, data = [], x_key, y_keys = [] } = spec;
-
-  if (!data || data.length === 0) return null;
+  const { type = 'bar', title, x_key, y_keys = [] } = spec;
+  const rawData = Array.isArray(spec.data) ? spec.data : [];
+  if (type === 'table') return rawData.length ? <QueryResultTable rows={rawData} rowCount={rawData.length} /> : null;
+  if (!rawData.length) return null;
+  const inferredKeys = y_keys.length ? y_keys : Object.keys(rawData[0] || {}).filter(key => key !== (x_key || Object.keys(rawData[0] || {})[0]));
+  const numericKeys = new Set([...inferredKeys, ...(spec.z_key ? [spec.z_key] : []), ...(spec.value_key ? [spec.value_key] : []), ...(type === 'scatter' && x_key ? [x_key] : [])]);
+  const normalize = (rows: Record<string, any>[]): Record<string, any>[] => rows.map(row => {
+    const copy = { ...row };
+    for (const key of numericKeys) {
+      if (typeof copy[key] === 'string' && copy[key].trim() !== '' && Number.isFinite(Number(copy[key].replace(/,/g, '')))) copy[key] = Number(copy[key].replace(/,/g, ''));
+    }
+    if (Array.isArray(copy.children)) copy.children = normalize(copy.children);
+    return copy;
+  });
+  const data = normalize(rawData);
+  const normalizedSpec = { ...spec, data };
 
   const keys = Object.keys(data[0] || {});
   const xAxisKey = x_key || keys[0] || 'label';
   const valueKeys = y_keys.length > 0 ? y_keys : keys.slice(1);
-  const valueKey = valueKeys[0] || keys[1];
+  const valueKey = spec.value_key || valueKeys[0] || keys[1];
 
   const longLabels = data.some((d) => String(d[xAxisKey] ?? '').length > 12);
   const largeSet = data.length > 16;
@@ -213,11 +227,11 @@ export const ChartRenderer: React.FC<ChartRendererProps> = ({ spec }) => {
       <div className={`w-full pt-2 ${heightClass}`} style={{ fontFamily: CHART_FONT }}>
         <ResponsiveContainer width="100%" height="100%">
           {type === 'scatter' ? (
-            <ScatterViz spec={spec} />
+            <ScatterViz spec={normalizedSpec} />
           ) : type === 'funnel' ? (
-            <FunnelViz spec={spec} />
+            <FunnelViz spec={normalizedSpec} />
           ) : type === 'treemap' ? (
-            <TreemapViz spec={spec} />
+            <TreemapViz spec={normalizedSpec} />
           ) : type === 'line' || type === 'area' ? (
             <ComposedChart data={data} margin={cartesianMargin}>
               <ChartDefs prefix={uid} count={valueKeys.length} />
