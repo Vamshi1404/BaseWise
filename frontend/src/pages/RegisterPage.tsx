@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
-import { ArrowLeft, ArrowRight, Database, Sparkles } from 'lucide-react';
-import { authApi } from '../api/client';
-export const RegisterPage: React.FC<{ onRegisterSuccess: () => void; onSwitchToLogin: () => void }> = ({ onRegisterSuccess, onSwitchToLogin }) => {
- const [email,setEmail]=useState(''); const [password,setPassword]=useState(''); const [loading,setLoading]=useState(false); const [error,setError]=useState('');
- const submit=async(e:React.FormEvent)=>{e.preventDefault();setLoading(true);setError('');try {const res=await authApi.signup({email,password});localStorage.setItem('access_token',res.data.access_token);localStorage.setItem('refresh_token',res.data.refresh_token);onRegisterSuccess();} catch(err:any){setError(err.response?.data?.detail || (!err.response?'Cannot reach the server. Check your connection and try again.':'Could not create your account.'));} finally {setLoading(false);}};
- return <div className="auth-layout"><section className="auth-story"><div className="brand"><span className="brand-mark"><Database size={19}/></span>basewise<span className="brand-dot">.</span></div><div className="auth-story-content"><div className="eyebrow"><span className="status-dot"/> A MORE CURIOUS WORKSPACE</div><h1>A clearer way<br/><em>to query.</em></h1><p>Connect a database and work with it in plain language.</p><div className="story-quote"><Sparkles size={22}/><p>Ask a question. Inspect the SQL. Explore the results.</p><span>BASEWISE / DATABASE WORKSPACE</span></div></div><div className="auth-footer">Database workspace <span>BASEWISE / 01</span></div></section><main className="auth-main"><div className="auth-form-wrap"><button className="back-link" onClick={onSwitchToLogin}><ArrowLeft size={16}/> Back to sign in</button><div className="eyebrow muted-eyebrow">GET STARTED</div><h2>Create your account</h2><p className="auth-subtitle">Create an account to connect your database.</p>{error && <div className="form-error" role="alert">{error}</div>}<form onSubmit={submit} className="auth-form"><label>Email address<input type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@company.com" required/></label><label>Password<input type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 6 characters" minLength={6} required/></label><button className="primary-button" type="submit" disabled={loading}><span>{loading?'Creating account...':'Create account'}</span><ArrowRight size={18}/></button></form><p className="auth-switch">Already have an account? <button onClick={onSwitchToLogin}>Sign in</button></p></div><div className="auth-main-footer">BASEWISE / DATABASE WORKSPACE</div></main></div>;
-};
+import { AccountPage } from '../components/AccountPage';
+
+interface RegisterPageProps {
+  onRegisterSuccess: () => void;
+  onSwitchToLogin: () => void;
+}
+
+export function RegisterPage({ onRegisterSuccess, onSwitchToLogin }: RegisterPageProps) {
+  return <AccountPage mode="register" onSuccess={onRegisterSuccess} onSwitch={onSwitchToLogin} />;
+}

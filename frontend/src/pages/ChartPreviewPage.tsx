@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChartRenderer } from '../components/ChartRenderer';
 import type { ChartSpec } from '../types';
+import { catalogExamples } from './chartCatalogExamples';
 
 /* Dev-only preview harness — open with #/chart-preview in the URL.
  * Renders realistic query results for bar / line / donut charts to visually
@@ -88,7 +89,7 @@ const secondStatus: ChartSpec = {
   summary: 'Completed rides grew to 63% — cancellation rate dropped this month.',
 };
 
-/* Dev-only seam: scripts (or the user) can inject a real Analysis Mode chart
+/* Dev-only seam: scripts (or the user) can inject a notebook analysis chart
  * spec before load to render the exact data the backend produced. */
 declare global {
   interface Window {
@@ -103,8 +104,8 @@ const analysisInjection: ChartSpec[] = (() => {
 })();
 
 const Card: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
-  <div className="space-y-3">
-    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+  <div className="chart-preview-card space-y-3">
+    <div className="text-xs font-semibold">
       {label}
     </div>
     {children}
@@ -115,20 +116,20 @@ export const ChartPreviewPage: React.FC = () => {
   const [toggle, setToggle] = useState(false);
 
   return (
-    <div className="min-h-screen bg-[#0B0F17] text-slate-100 p-8">
-      <div className="max-w-4xl mx-auto space-y-10">
-        <header className="flex items-center justify-between">
+    <div className="app-canvas">
+      <div className="app-frame chart-preview space-y-8">
+        <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold bg-gradient-to-r from-white via-slate-200 to-cyan-400 bg-clip-text text-transparent">
-              Chart Renderer Preview
+            <h1 className="text-2xl font-bold">
+              Chart gallery
             </h1>
-            <p className="text-xs text-slate-400 mt-1">
-              Bar, line, donut, large-set stress, and a live data-morph toggle.
+            <p className="text-sm mt-1">
+              23 chart types from the notebook, shown with sample data.
             </p>
           </div>
           <button
             onClick={() => setToggle((t) => !t)}
-            className="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-white text-xs font-semibold shadow-lg shadow-cyan-500/25 hover:scale-105 transition-all"
+            className="primary-button"
           >
             Update donut data (morph test)
           </button>
@@ -139,10 +140,14 @@ export const ChartPreviewPage: React.FC = () => {
         </Card>
 
         {analysisInjection.map((spec, i) => (
-          <Card key={`analysis-${i}`} label={`Analysis Mode chart (injected real data)`}>
+          <Card key={`analysis-${i}`} label="Notebook analysis chart">
             <ChartRenderer spec={spec} />
           </Card>
         ))}
+
+        <div className="chart-catalog-grid">
+          {catalogExamples.map(spec => <ChartRenderer key={spec.type} spec={spec} />)}
+        </div>
 
         <Card label="Line — signups per month (monotone + gradient area, draw-on animation)">
           <ChartRenderer spec={signupsPerMonth} />

@@ -1,14 +1,15 @@
 # BaseWise — AI-Powered Database Intelligence Platform
 
-Query, understand, and analyze relational databases in **plain English**. BaseWise translates natural language into validated, explainable SQL, catches its own mistakes before answering, scores its own confidence, and — in **Analysis Mode** — proactively surfaces business insights and visualizations without you needing to know what to ask.
+Query, understand, and analyze relational databases in **plain English**. Ask in one notebook and BaseWise chooses between the SQL pipeline and computational analysis. Results can include an explanation, inspectable SQL, a table, and an interactive chart.
 
 ## What It Does
 
 - **Natural Language → SQL** — ask questions like *"show me revenue by region for the last quarter"* and get back SQL, a plain-English explanation, a confidence score, and the results.
 - **Self-Rechecking** — every query goes through a second LLM pass that critiques the generated SQL against the schema and the original question before it executes (misjoins, wrong filters, misread intent are caught early).
 - **Confidence Scoring** — each answer carries a `high` / `medium` / `low` confidence label derived from the LLM's own self-assessment *plus* real execution signals (did it run cleanly, does the result shape look sane).
-- **Analysis Mode** — per database, BaseWise scans the schema, suggests starting points (revenue trends, customer growth, inventory risk...), then autonomously executes sandboxed analysis code and returns **structured chart data** rendered interactively in the UI.
-- **Multi-Turn Conversations** — follow up naturally ("now filter that by region") without repeating context; each linked DB keeps its own query and analysis threads.
+- **Computational analysis** — ask for forecasts, regressions, or specialized charts in the same notebook. The backend runs the computation in a sandbox and returns an explanation and structured results.
+- **Multi-Turn Conversations** — follow up naturally ("now filter that by region"). Each database has searchable conversation history for SQL questions and analyses.
+- **Olive & Clay workspace** — browse the schema beside the notebook, expand and copy generated SQL, and filter, sort, or export tabular results. Choose **Simple** or **Detailed** per request. Use **Settings** to adjust the theme and text size. See the [UI brief](UI_CONTEXT.md).
 - **Audit Trail** — every executed statement (reads, writes, and DDL) is logged to `query_runs`, including rows affected and execution time.
 
 ## Architecture
@@ -34,13 +35,15 @@ Query, understand, and analyze relational databases in **plain English**. BaseWi
 1. **Hardcoded connection, sandboxed everything else.** Connecting to a database and extracting its schema (tables, columns, foreign keys) is deterministic code built once with SQLAlchemy. Everything downstream — running queries, generating plots, analyzing data — runs as **LLM-written Python code inside an E2B sandbox** (e2b.dev), which is what lets the platform generalize to new database types without a combinatorial explosion of per-database code.
 2. **Hand-rolled agent loop, not LangChain.** The NL→SQL pipeline is a small set of custom steps with explicit retry/fallback logic, tuned for free-tier LLM rate limits. No framework abstraction layer to fight.
 3. **Credential encryption at rest.** Database connection strings are encrypted with Fernet (symmetric, server-held key) before storage — a completely separate mechanism from the JWT session tokens. Decrypted credentials exist only transiently in memory, scoped to a single sandbox invocation, and are never logged or sent to the LLM.
-4. **Structured chart data, not images.** The sandbox produces data; the frontend renders it with Recharts. Charts stay interactive and styled consistently.
+4. **Interactive charts.** The sandbox returns structured data, which the notebook renders with Bklit UI and Recharts. BaseWise supports 23 chart types, including stacked bars, step lines, range bands, funnels, bubbles, treemaps, radar charts, and heatmaps.
+
+With the frontend running, open [the chart gallery](http://localhost:5173/#/chart-preview) to see working examples. In a notebook, try asking “Show a heatmap of ride requests by weekday and hour.”
 
 ## Tech Stack
 
 | Layer     | Technology |
 |-----------|------------|
-| Frontend  | React 19, TypeScript, Vite, Tailwind CSS 4, Recharts, Axios, lucide-react |
+| Frontend  | React 19, TypeScript, Vite, Tailwind CSS 4, Bklit UI, Recharts, Axios, lucide-react |
 | Backend   | Python, FastAPI, SQLAlchemy 2 (async), Pydantic v2, pydantic-settings |
 | LLM       | OpenRouter/Groq `openai/gpt-oss-120b` (primary), Gemini `gemini-3.6-flash` (fallback) |
 | Sandbox   | E2B Code Interpreter (`e2b-code-interpreter`) |
@@ -53,6 +56,8 @@ Query, understand, and analyze relational databases in **plain English**. BaseWi
 
 ```
 BaseWise/
+├── run.ps1                 # Windows launcher for both development servers
+├── UI_CONTEXT.md           # Product and UI reference
 ├── backend/
 │   ├── app/
 │   │   ├── api/            # FastAPI routers: auth, databases, conversations, analysis
@@ -77,7 +82,7 @@ BaseWise/
     │   └── types/
     ├── vite.config.ts
     ├── package.json
-    └── .env
+    └── package-lock.json
 ```
 
 ## Getting Started
@@ -92,38 +97,60 @@ BaseWise/
 
 1. Create a Supabase project and copy the **Session pooler** connection string (port 5432).
 2. Open the **SQL Editor** and run the entire contents of `backend/schema.sql`. This creates `users`, `linked_databases`, `schema_cache`, `conversations`, `messages`, and `query_runs`, plus the enum types.
-3. (Optional) Link a second Supabase/Postgres database that you want to query — this is the database you'll chat with in plain English.
 
-### 2. Backend
+### 2. Configure the backend
+
+Copy `backend/.env.example` to `backend/.env`. PowerShell (Windows):
+
+```powershell
+Copy-Item backend/.env.example backend/.env
+```
+
+On macOS or Linux, use `cp backend/.env.example backend/.env`. Fill in `DATABASE_URL` using the session pooler connection string with the `postgresql+asyncpg://` scheme. Set `GROQ_API_KEY`, `GEMINI_API_KEY`, and `E2B_API_KEY` using your provider credentials.
+
+Generate separate values for `FERNET_KEY` and `JWT_SECRET` with Python:
+
+```console
+python -c "import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+### 3. Start both services on Windows
+
+From the repository root in PowerShell:
+
+```powershell
+.\run.ps1
+```
+
+The launcher creates the Python virtual environment if needed, installs dependencies on the first run and when dependency files change, and starts both dev servers. Keep the terminal open. It prints the URLs and log directory after both servers respond. Press Ctrl+C to stop both. If port 5173 or 8001 is occupied by an earlier server, stop that server before launching. Use `.\run.ps1 -Install` to rerun dependency setup.
+
+### Manual startup on macOS or Linux
+
+Start the backend from the repository root:
 
 ```bash
 cd backend
-python -m venv .venv
-.venv\Scripts\activate        # Windows — on macOS/Linux: source .venv/bin/activate
+python3 -m venv .venv
+source .venv/bin/activate
 python -m pip install -r requirements.txt
-
-copy .env.example .env        # Windows — on macOS/Linux: cp .env.example .env
-# then fill in DATABASE_URL, FERNET_KEY, JWT_SECRET, GROQ_API_KEY, GEMINI_API_KEY, E2B_API_KEY
-
-# Generate a Fernet key:
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-
-uvicorn app.main:app --reload --port 8001
+python -m uvicorn app.main:app --reload --port 8001
 ```
 
-The API is now at `http://localhost:8001`. Interactive docs at `http://localhost:8001/docs`.
-
-### 3. Frontend
+In a second terminal, start the frontend from the repository root:
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite, usually `http://localhost:5173`. The frontend uses `VITE_API_BASE_URL`, which defaults to `http://localhost:8001/api/v1`; override it in `frontend/.env` if needed. Restart Vite after changing the variable.
+### Open BaseWise
 
-The backend allows `http://localhost:5173` by default. If you use a different origin, such as `http://127.0.0.1:5173`, add that exact origin to `ALLOWED_ORIGINS` in `backend/.env` and restart the backend. The API health endpoint is `http://localhost:8001/health`.
+- [Frontend](http://localhost:5173/) — create an account or sign in. Use **Add database** to connect via Supabase or **Connect with a URL** for a PostgreSQL connection string.
+- [API docs](http://localhost:8001/docs) and [health check](http://localhost:8001/health).
+
+For a different backend URL, set `VITE_API_BASE_URL` in `frontend/.env` and restart Vite. The default is `http://localhost:8001/api/v1`. For a different frontend origin, add it to `ALLOWED_ORIGINS` in `backend/.env` and restart the backend. Origins must match exactly, so `localhost` and `127.0.0.1` are distinct.
 
 ### Environment Variables (backend `.env`)
 
@@ -165,13 +192,13 @@ For every message in a query conversation:
 
 Progress and result tokens stream to the frontend over **Server-Sent Events** (`status`, `token`, `result` events), so the UI shows each stage live.
 
-## Analysis Mode
+## Notebook Routing
 
-Entered explicitly per database from the workspace UI (separate conversation thread, `mode = "analysis"`):
+The notebook sends turns to `POST /conversations/{conv_id}/messages` with an `explanation_style` of `simple` or `detailed`. SQL handles typical lookups, aggregations, and chart requests. Explicit statistical or specialized chart requests use the sandboxed analysis pipeline. Both paths receive recent context from the active thread and return the same streamed response format.
 
-1. `POST /databases/{db_id}/analysis/suggest` — BaseWise inspects the schema and suggests starting points ("I can look at revenue trends, customer growth, or inventory risk — want me to start with one of these, or ask your own?").
-2. `POST /conversations/{conv_id}/analysis/execute` — give the instruction in your own words. The LLM plans and runs sandboxed Python analysis against the live DB, producing plots and a plain-English summary.
-3. The result is structured chart data (`chart_data`) persisted on the message and rendered interactively by the frontend.
+Open **History** in the vertical toolbar to find conversations by a word from their messages. Threads are named from the first question and listed by recent activity. The notebook opens the same database and thread when you reload its URL. In longer conversations, use **Load earlier messages** to browse beyond the latest page. Unsent drafts are kept in the current browser tab.
+
+New successful query tables are saved as encrypted, size-limited snapshots in the application database. Older messages still show their saved explanation, SQL, and charts where available. A result table can be restored only if its rows were saved.
 
 ## Security Model
 
@@ -202,7 +229,38 @@ npm run lint
 npm run build
 ```
 
-For an interactive check, start both servers, open the frontend, sign in or register, and link a **test** PostgreSQL database. Check schema loading, query and analysis messages, chart rendering, and switching modes. The chart preview at `http://localhost:5173/#/chart-preview` displays sample charts without signing in or connecting a database. A running server and a passing build do not by themselves verify the live database, LLM, or E2B integrations.
+To run the notebook browser tests, install Playwright's Chromium browser once from `frontend/`, then run the suite:
+
+```bash
+npx playwright install chromium
+npm test
+```
+
+The browser tests launch an isolated frontend on port 5178. They use fixture API responses, so they run without a live database or provider credentials.
+
+For an interactive check, start both servers, sign in or register, and link a **test** PostgreSQL database. In one notebook thread, ask for a count, then request a scatter plot. Check the schema, charts, thread history, explanation detail, and appearance settings. The chart preview at `http://localhost:5173/#/chart-preview` displays sample charts without signing in or connecting a database.
+
+## Evaluation metrics
+
+The offline benchmark uses a labelled synthetic retail schema with 15 tables and 19 foreign keys. It measures deterministic components on a fixed fixture. The Chromium suite exercises the 23 rendered chart types using sample data.
+
+| Component | Measured result |
+| --- | --- |
+| SQL intent routing | 48/52 correct (92.31%). All 8 write or DDL requests reached the full pipeline. |
+| Schema selection | 98.33% mean table recall and 42.25% mean context reduction across 20 questions. All required tables were selected for 19/20 questions. |
+| Static SQL gate | 39/40 correct (97.50%). Accepted 19/20 valid statements and vetoed 20/20 faulty statements. |
+| Automatic chart selection | 20/20 correct, including scatter plots with 20 and 30 observations. |
+| Browser chart rendering | All 23 notebook chart types rendered in Chromium. |
+
+With the backend virtual environment active and the test dependencies installed, run these from the repository root:
+
+```bash
+cd backend
+python -m scripts.evaluate_paper
+python -m pytest tests/test_evaluation_metrics.py
+```
+
+The [benchmark runner](backend/scripts/evaluate_paper.py) prints expected and observed results for each case and timing summaries from 25 repetitions. The [pytest checks](backend/tests/test_evaluation_metrics.py) guard the recorded quality baseline without asserting machine-dependent timings. The metrics cover component behavior. Live model accuracy, provider latency, and confidence calibration require separate measurements.
 
 ## Deployment
 
@@ -219,7 +277,7 @@ The canonical scoping document is [`project.md`](project.md). Planned milestones
 2. ~~Sandbox execution layer~~ ✅
 3. ~~NL → SQL engine (self-recheck, confidence scoring)~~ ✅
 4. ~~Basic chat frontend (conversation memory, SSE streaming)~~ ✅
-5. ~~Analysis Mode (suggestions + autonomous execution)~~ ✅
+5. ~~Automatic computational analysis~~ ✅
 6. ~~Plot rendering (Recharts)~~ ✅
 7. Extend beyond Postgres — MySQL, SQLite, and other Postgres-compatible sources
 8. Python SDK — `pip install`-able client on the same internal interfaces

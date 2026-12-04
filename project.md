@@ -2,11 +2,13 @@
 
 `project.md` — canonical scoping document. Any agent picking up this project should read this in full before writing code.
 
+**Current workspace direction.** Query and computational analysis share one notebook, with backend routing for each turn. The current screen and behavior requirements are in [UI_CONTEXT.md](UI_CONTEXT.md).
+
 ---
 
 ## 1. Vision
 
-Basewise lets non-technical users query, understand, and analyze relational databases entirely in plain English. It converts natural language into validated, explainable SQL, catches its own mistakes before returning an answer, and — once a database is fully connected — can be switched into an **Analysis Mode** that proactively surfaces business insights and visualizations without the user needing to know what to ask.
+Basewise lets non-technical users query, understand, and analyze relational databases in plain English. A single notebook handles database questions and computational analysis. It can return explainable SQL, an answer, a result table, and interactive visualizations.
 
 **Long-term target:** work against any cloud-hosted relational database the user can supply credentials for (Postgres, MySQL, SQLite, Supabase, and beyond), reachable via a Python SDK and (later) an MCP server for AI-agent integration.
 
@@ -127,21 +129,14 @@ Within a single chat thread for a linked DB, the user should be able to ask foll
 
 - The backend stores the running conversation (Section 6.1) and, on each new turn, feeds a bounded window of recent turns (e.g., last 5-10 exchanges, or fewer if token budget is tight) back into the prompt alongside the schema context.
 - What's carried forward is the **NL question/answer/SQL history**, not raw result-set row data (consistent with 3.3 — keep untrusted row content out of prompts wherever avoidable).
-- Each linked DB has its own independent conversation thread; Analysis Mode (Section 5) is a **separate** thread from the regular query chat, per Section 6 — they do not share history with each other.
+- Each linked database has independent threads. SQL queries and computational analysis share history within the selected thread.
 - This is a Milestone 3/4 concern (needs both the SQL engine and basic chat storage in place) — not required for the very first end-to-end query to work, but should be designed for from the data-model stage (Section 6.1) so it isn't a retrofit.
 
 ---
 
-## 5. Analysis Mode
+## 5. Computational Analysis
 
-Distinct from ordinary querying. Entered explicitly per connected database, not automatically.
-
-**Flow:**
-
-1. From the dashboard, each linked DB has an "Enter Analysis Mode" action, opening a **new tab/view** dedicated to that DB.
-2. On entry, Basewise scans the schema and proactively suggests starting points for analysis (e.g., "I can look at revenue trends, customer growth, or inventory risk — want me to start with one of these, or ask your own?"). This is scoped to **business insights and visualization only** — schema browsing/management stays in the regular query interface, not here.
-3. When the user says "do this" (in their own words, not a fixed menu), the LLM confirms it's a sound way to proceed, then autonomously carries it out — running sandboxed analysis code, producing plots, and summarizing findings — without the user needing to specify implementation details.
-4. Output is aimed at non-technical users throughout: plain-English framing, plots over raw tables, actionable recommendations rather than just numbers.
+The user asks any question in the connected database's notebook. The backend routes lookups, SQL aggregations, and ordinary charts through the SQL pipeline and sends statistical requests or specialized chart requests to computational analysis. Both paths receive relevant thread history. Analysis runs sandboxed computation and returns structured results with a plain-English explanation.
 
 ---
 
@@ -152,7 +147,7 @@ Explicitly **not** the final UX — built to exercise the backend end-to-end, re
 - **Landing/dashboard:** list of the user's linked databases + a way to link a new one.
 - **Linking a DB:** user selects DB type → pastes connection URL/API key/credentials → backend encrypts and stores them.
 - **Clicking a linked DB:** opens a ChatGPT/Claude-style chat interface for natural-language querying against that DB (Section 4 flow).
-- **Analysis Mode:** a switch/tab within that DB's view (conceptually like switching models in a chat UI) that moves into the Section 5 flow — separate conversation thread focused on insights/plots, not query building.
+- **Notebook:** thread history and a single composer with Simple and Detailed explanation options. Theme and text size are available in Settings.
 - **Plots:** backend returns **structured chart data**, not rendered images. Frontend renders using Plotly or Recharts. This keeps the sandbox's job to "produce data," not "produce pixels," and gives the frontend full control over interactivity/styling later.
 - **Stack:** React/Next.js frontend on Vercel.
 - No separate BI-style dashboard builder in this phase — that's future work per the original roadmap (Section 12).
@@ -166,7 +161,7 @@ These are Basewise's application tables (in its own Supabase/Postgres instance),
 | `users`            | `id`, `email`, `password_hash` (or auth-provider id), `created_at`                                                                                                                                    | Standard auth entity.                                                                                                        |
 | `linked_databases` | `id`, `user_id` (FK), `db_type`, `display_name`, `encrypted_credentials`, `created_at`, `last_schema_scan_at`                                                                                         | `encrypted_credentials` uses the Fernet scheme from Section 7, never the raw string.                                         |
 | `schema_cache`     | `id`, `linked_database_id` (FK), `schema_json`, `scanned_at`, `expires_at`                                                                                                                            | Serialized table/column/FK/stat metadata from Section 3's hardcoded extractor; see Section 8 for invalidation.               |
-| `conversations`    | `id`, `linked_database_id` (FK), `mode` (`query` \| `analysis`), `created_at`                                                                                                                         | One row per chat thread; `mode` enforces the query/Analysis Mode thread separation from Section 5.                           |
+| `conversations`    | `id`, `linked_database_id` (FK), `mode` (`query` \| `analysis`), `created_at` | One row per thread. The legacy mode field remains for existing data. The notebook routes each turn independently. |
 | `messages`         | `id`, `conversation_id` (FK), `role` (`user` \| `assistant`), `content`, `sql_generated` (nullable), `confidence_score` (nullable), `chart_data` (nullable JSON), `created_at`                        | Chart data stored as structured JSON per Section 6, not images.                                                              |
 | `query_runs`       | `id`, `message_id` (FK), `sql_text`, `operation_type` (`read` \| `write` \| `ddl`), `row_count`, `rows_affected`, `execution_ms`, `sandbox_session_id`, `status` (`success` \| `error`), `created_at` | Full audit trail of every statement executed, including writes/DDL — also what Section 4.4's conversation memory reads from. |
 
@@ -235,10 +230,10 @@ Each milestone lists a rough "done means" bar so a solo build has a concrete che
    _Done when:_ a plain-English question against the linked DB returns SQL + explanation + confidence score + results end-to-end, including at least one forced fallback-model retry test.
 4. **Basic chat frontend** — dashboard, DB linking, chat interface wired to the above, conversation memory (4.4), streaming responses (Section 9).
    _Done when:_ the full Section 6 frontend flow works against a deployed (not just local) backend.
-5. **Analysis Mode** — schema-scan-driven suggestions, confirm-then-execute loop, structured chart data output.
-   _Done when:_ entering Analysis Mode on the linked DB produces at least one real suggested-and-executed analysis with a rendered chart.
+5. **Computational analysis** — route statistical and specialized chart requests internally and return structured results.
+   _Done when:_ a request in the notebook produces a real sandboxed analysis with a rendered chart.
 6. **Plot rendering** — Plotly/Recharts integration on the frontend.
-   _Done when:_ structured chart data from Analysis Mode renders as an interactive chart, not a static image.
+   _Done when:_ structured chart data from either pipeline renders as an interactive chart.
 7. **Extend beyond Supabase Postgres** — MySQL, SQLite, other Postgres-compatible sources, validating the hardcoded-connect / sandboxed-everything-else split actually generalizes.
    _Done when:_ one additional DB type is linkable and queryable through the identical flow with no DB-type-specific branching outside the connector module.
 8. **Python SDK** — expose the above as an installable package.

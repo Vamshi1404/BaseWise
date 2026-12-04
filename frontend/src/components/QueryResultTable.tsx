@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowUpDown, Search, Download } from 'lucide-react';
+import { ArrowUpDown } from 'lucide-react';
 
 interface QueryResultTableProps {
   rows?: Record<string, any>[] | null;
@@ -11,10 +11,10 @@ interface QueryResultTableProps {
 
 export const QueryResultTable: React.FC<QueryResultTableProps> = ({
   rows,
-  rowCount = 0,
+  rowCount = rows?.length ?? 0,
   rowsAffected = 0,
   operationType = 'read',
-  executionMs = 0,
+  executionMs,
 }) => {
   const [filter, setFilter] = useState('');
   const [sortCol, setSortCol] = useState<string | null>(null);
@@ -22,21 +22,21 @@ export const QueryResultTable: React.FC<QueryResultTableProps> = ({
 
   if (operationType !== 'read') {
     return (
-      <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 text-xs text-slate-300 flex items-center justify-between animate-fade-in">
+      <div className="result-status">
         <div>
-          <span className="font-semibold text-emerald-400 uppercase tracking-wider mr-2 font-mono">
+          <span className="font-semibold uppercase mr-2">
             {operationType} OK
           </span>
           <span>{rowsAffected} row(s) affected</span>
         </div>
-        <span className="text-[10px] text-slate-500 font-mono">{executionMs}ms</span>
+        {executionMs != null && <span>{executionMs} ms</span>}
       </div>
     );
   }
 
   if (!rows || rows.length === 0) {
     return (
-      <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs text-slate-400 italic animate-fade-in">
+      <div className="result-status">
         Query executed cleanly but returned 0 rows.
       </div>
     );
@@ -79,9 +79,13 @@ export const QueryResultTable: React.FC<QueryResultTableProps> = ({
   };
 
   const exportCsv = () => {
-    const csvCell = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const csvCell = (value: unknown) => {
+      const text = String(value ?? '');
+      const literal = typeof value === 'string' && /^[\s\uFEFF]*[=+\-@]/.test(text) ? "'" + text : text;
+      return `"${literal.replace(/"/g, '""')}"`;
+    };
     const header = columns.map(csvCell).join(',');
-    const body = rows
+    const body = sorted
       .map((r) => columns.map((c) => csvCell(r[c])).join(','))
       .join('\n');
     const blob = new Blob([`${header}\n${body}`], { type: 'text/csv' });
@@ -94,67 +98,58 @@ export const QueryResultTable: React.FC<QueryResultTableProps> = ({
   };
 
   return (
-    <div className="rounded-2xl bg-slate-900/90 border border-slate-800 overflow-hidden animate-fade-in">
+    <div className="result-table">
       {/* Table controls */}
-      <div className="p-3 border-b border-slate-800 flex items-center justify-between gap-3 text-xs">
-        <div className="relative flex-1 max-w-xs">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-500" />
-          <input
-            type="text"
-            placeholder="Filter results..."
-            aria-label="Filter results"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500/50"
-          />
-        </div>
+      <div className="result-controls">
+        <input
+          type="search"
+          placeholder="Filter rows…"
+          aria-label="Filter results"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
 
-        <div className="flex items-center space-x-3 text-[11px] text-slate-400">
+        <div className="result-meta">
           <span>
-            Showing <strong className="text-slate-200">{sorted.length}</strong> of {rowCount} rows
+            Showing <strong>{sorted.length}</strong> of {rowCount} rows
           </span>
-          <span className="font-mono text-slate-500">{executionMs}ms</span>
+          {executionMs != null && <span>{executionMs} ms</span>}
           <button
             onClick={exportCsv}
-            className="flex items-center space-x-1 px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
-            title="Export CSV"
+            className="secondary-button"
+            disabled={sorted.length === 0}
           >
-            <Download className="w-3 h-3" />
-            <span>CSV</span>
+            Export CSV
           </button>
         </div>
       </div>
 
       {/* Table body */}
-      <div className="max-h-72 overflow-auto">
-        <table className="w-full text-left text-xs font-mono">
-          <thead className="bg-slate-950/80 text-slate-400 border-b border-slate-800 sticky top-0 uppercase text-[10px] tracking-wider">
+      <div className="result-scroll" role="region" aria-label="Query results" tabIndex={0}>
+        <table>
+          <thead>
             <tr>
               {columns.map((col) => (
                 <th
                   key={col}
                   aria-sort={sortCol === col ? (sortAsc ? 'ascending' : 'descending') : 'none'}
-                  className="px-4 py-2.5 font-semibold select-none"
                 >
-                  <button type="button" onClick={() => handleSort(col)} className="flex items-center space-x-1 hover:text-[#e5cc98]">
+                  <button type="button" onClick={() => handleSort(col)}>
                     <span>{col}</span>
-                    <ArrowUpDown className="w-3 h-3 text-slate-500" />
+                    <ArrowUpDown size={12} aria-hidden="true" />
                   </button>
                 </th>
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/50 text-slate-300">
+          <tbody>
+            {sorted.length === 0 && <tr><td colSpan={columns.length}>No matching rows.</td></tr>}
             {sorted.map((row, idx) => (
-              <tr key={idx} className="hover:bg-slate-800/40 transition-colors">
+              <tr key={idx}>
                 {columns.map((col) => (
-                  <td key={col} className="px-4 py-2 whitespace-nowrap">
+                  <td key={col} data-numeric={typeof row[col] === 'number'}>
                     {row[col] === null ? (
-                      <span className="text-slate-600 italic">null</span>
-                    ) : typeof row[col] === 'boolean' ? (
-                      <span className={row[col] ? 'text-emerald-400' : 'text-rose-400'}>
-                        {String(row[col])}
-                      </span>
+                      <em>null</em>
                     ) : (
                       String(row[col])
                     )}

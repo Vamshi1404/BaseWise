@@ -4,5 +4,14 @@
   "rules": {
     "react/rules-of-hooks": "error",
     "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+  },
+  "overrides": [
+    {
+      "files": ["src/components/charts/bklit/**"],
+      "rules": {
+        "react/only-export-components": "off",
+        "react-hooks/exhaustive-deps": "off"
+      }
+    }
+  ]
 }

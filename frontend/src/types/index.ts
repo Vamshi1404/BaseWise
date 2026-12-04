@@ -50,6 +50,8 @@ export interface Conversation {
   mode: 'query' | 'analysis';
   linked_database_id: string;
   created_at: string;
+  title?: string;
+  updated_at?: string | null;
 }
 
 export interface Message {
@@ -62,11 +64,11 @@ export interface Message {
   confidence_label?: 'high' | 'medium' | 'low' | null;
   reasoning?: string | null;
   chart_data?: ChartSpec | null;
+  result?: StoredQueryResult | null;
   created_at: string;
 }
 
-export interface QueryResultPayload {
-  message: Message;
+export interface StoredQueryResult {
   results?: Record<string, any>[] | null;
   chart_data?: ChartSpec | null;
   row_count?: number;
@@ -78,10 +80,21 @@ export interface QueryResultPayload {
   summary?: string | null;
   status: 'success' | 'error';
   error?: string | null;
+  rows_truncated?: boolean;
+  rows_unavailable?: boolean;
+}
+
+export interface QueryResultPayload extends StoredQueryResult {
+  message: Message;
+  user_message?: Message;
 }
 
 export interface ChartSpec {
-  type: 'bar' | 'line' | 'pie' | 'area' | 'scatter' | 'funnel' | 'treemap' | 'table';
+  additional_charts?: ChartSpec[];
+  type: 'bar' | 'grouped_bar' | 'horizontal_bar' | 'stacked_bar' | 'percent_bar'
+    | 'histogram' | 'pareto' | 'waterfall' | 'line' | 'area' | 'step_line'
+    | 'stacked_area' | 'range_area' | 'combo' | 'sparkline' | 'pie' | 'donut'
+    | 'scatter' | 'bubble' | 'funnel' | 'treemap' | 'radar' | 'heatmap' | 'table';
   title?: string;
   data: Record<string, any>[];
   x_key?: string;
@@ -89,13 +102,4 @@ export interface ChartSpec {
   z_key?: string;
   value_key?: string;
   summary?: string;
-}
-
-export interface AnalysisResultPayload {
-  message: Message;
-  chart_data?: ChartSpec | null;
-  python_code?: string;
-  execution_ms?: number;
-  status: 'success' | 'error';
-  error?: string | null;
 }

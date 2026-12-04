@@ -1,2 +1,32 @@
-import React from 'react'; import { Database, LogOut, MessageSquareText, ChartNoAxesCombined, ChevronLeft } from 'lucide-react'; import type { User, LinkedDatabase } from '../types';
-export const Navbar: React.FC<{user:User|null;activeDb:LinkedDatabase|null;mode:'query'|'analysis';onModeChange:(mode:'query'|'analysis')=>void;onLogout:()=>void;onSelectDbClick:()=>void}> = ({user,activeDb,mode,onModeChange,onLogout,onSelectDbClick}) => <nav className="app-nav"><button className="brand nav-brand" onClick={onSelectDbClick}><span className="brand-mark"><Database size={18}/></span>basewise<span className="brand-dot">.</span></button>{activeDb && <div className="nav-workspace"><button className="nav-db" onClick={onSelectDbClick}><ChevronLeft size={16}/><span>{activeDb.display_name}</span></button><div className="nav-modes" aria-label="Workspace mode"><button aria-pressed={mode==='query'} onClick={()=>onModeChange('query')}><MessageSquareText size={16}/> <span>Query</span></button><button aria-pressed={mode==='analysis'} onClick={()=>onModeChange('analysis')}><ChartNoAxesCombined size={16}/> <span>Analysis</span></button></div></div>}<div className="nav-account"><span>{user?.email}</span><button onClick={onLogout} aria-label="Sign out" title="Sign out"><LogOut size={18}/></button></div></nav>;
+import { ChevronLeft, Settings } from 'lucide-react';
+import type { User, LinkedDatabase } from '../types';
+
+interface NavbarProps {
+  user: User;
+  activeDb: LinkedDatabase | null;
+  onSettings: () => void;
+  onLogout: () => void;
+  onSelectDbClick: () => void;
+}
+
+export function Navbar({ user, activeDb, onSettings, onLogout, onSelectDbClick }: NavbarProps) {
+  return (
+    <nav className="app-nav" aria-label="Workspace navigation">
+      {activeDb ? (
+        <div className="nav-workspace">
+          <button type="button" className="nav-db" onClick={onSelectDbClick}><ChevronLeft size={15} aria-hidden="true" />Databases</button>
+          <div className="nav-database">
+            <span className="brand-mark" aria-hidden="true" />
+            <span className="nav-database-name" title={activeDb.display_name}>{activeDb.display_name}</span>
+            <span className="nav-database-type">{activeDb.db_type === 'postgres' ? 'PostgreSQL' : activeDb.db_type}</span>
+          </div>
+        </div>
+      ) : <span className="brand"><span className="brand-mark" aria-hidden="true" />BaseWise</span>}
+      <div className="nav-account">
+        <span title={user.email}>{user.email}</span>
+        <button type="button" className="secondary-button" aria-label="Settings" title="Settings" onClick={onSettings}><Settings size={18} aria-hidden="true" /></button>
+        <button type="button" className="secondary-button" onClick={onLogout}>Sign out</button>
+      </div>
+    </nav>
+  );
+}

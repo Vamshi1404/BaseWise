@@ -1,7 +1,7 @@
 import axios from 'axios';
 import type {
   AuthTokens, User, LinkedDatabase, SchemaData,
-  Conversation, Message, QueryResultPayload, AnalysisResultPayload
+  Conversation, Message, QueryResultPayload
 } from '../types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8001/api/v1';
@@ -22,28 +22,53 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Auto-refresh token on 401
+let pendingRefresh: { credential: string; request: Promise<string | null> } | undefined;
+
+async function refreshAccessToken(rejectedToken: string | null): Promise<string | null> {
+  const credential = localStorage.getItem('refresh_token');
+  const currentToken = localStorage.getItem('access_token');
+  if (!credential) return null;
+  if (currentToken && currentToken !== rejectedToken) return currentToken;
+  if (pendingRefresh?.credential === credential) return pendingRefresh.request;
+
+  const request = axios.post<AuthTokens>(`${API_BASE_URL}/auth/refresh`, { refresh_token: credential })
+    .then(({ data }) => {
+      if (localStorage.getItem('refresh_token') !== credential) return null;
+      localStorage.setItem('access_token', data.access_token);
+      localStorage.setItem('refresh_token', data.refresh_token);
+      return data.access_token;
+    })
+    .catch((error: unknown) => {
+      if (
+        axios.isAxiosError(error) && [401, 403].includes(error.response?.status ?? 0) &&
+        localStorage.getItem('refresh_token') === credential
+      ) {
+        localStorage.removeItem('access_token');
+        localStorage.removeItem('refresh_token');
+        window.dispatchEvent(new Event('basewise-session-expired'));
+      }
+      return null;
+    });
+
+  pendingRefresh = { credential, request };
+  try {
+    return await request;
+  } finally {
+    if (pendingRefresh?.request === request) pendingRefresh = undefined;
+  }
+}
+
+// Auto-refresh expired sessions across normal requests and streaming queries.
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
       originalRequest._retry = true;
-      const refreshToken = localStorage.getItem('refresh_token');
-      if (refreshToken) {
-        try {
-          const res = await axios.post<AuthTokens>(`${API_BASE_URL}/auth/refresh`, {
-            refresh_token: refreshToken,
-          });
-          localStorage.setItem('access_token', res.data.access_token);
-          localStorage.setItem('refresh_token', res.data.refresh_token);
-          originalRequest.headers.Authorization = `Bearer ${res.data.access_token}`;
-          return api(originalRequest);
-        } catch {
-          localStorage.removeItem('access_token');
-          localStorage.removeItem('refresh_token');
-          window.location.href = '/login';
-        }
+      const rejected = originalRequest.headers?.Authorization;
+      const token = typeof rejected === 'string' && rejected.startsWith('Bearer ') ? rejected.slice(7) : null;
+      if (token && await refreshAccessToken(token)) {
+        return api(originalRequest);
       }
     }
     return Promise.reject(error);
@@ -70,7 +95,7 @@ export const dbApi = {
   list: () => api.get<LinkedDatabase[]>('/databases'),
   link: (data: { display_name: string; connection_url: string; db_type?: string }) =>
     api.post<LinkedDatabase>('/databases', data),
-  get: (id: string) => api.get<LinkedDatabase>(`/databases/${id}`),
+  get: (id: string, signal?: AbortSignal) => api.get<LinkedDatabase>(`/databases/${id}`, { signal }),
   unlink: (id: string) => api.delete(`/databases/${id}`),
   test: (id: string) => api.post<{ status: string; message: string }>(`/databases/${id}/test`),
   getSchema: (id: string) => api.get<SchemaData>(`/databases/${id}/schema`),
@@ -79,17 +104,18 @@ export const dbApi = {
 
 // --- Conversation & Messaging APIs ---
 export const convApi = {
-  list: (dbId: string, mode: 'query' | 'analysis' = 'query') =>
-    api.get<Conversation[]>(`/databases/${dbId}/conversations?mode=${mode}`),
+  list: (dbId: string, mode: 'query' | 'analysis' | 'all' = 'all', search?: string, signal?: AbortSignal) =>
+    api.get<Conversation[]>(`/databases/${dbId}/conversations`, { params: { mode, search }, signal }),
   create: (dbId: string, mode: 'query' | 'analysis' = 'query') =>
     api.post<Conversation>(`/databases/${dbId}/conversations`, { mode }),
-  getMessages: (convId: string) =>
-    api.get<Message[]>(`/conversations/${convId}/messages`),
+  getMessages: (convId: string, limit?: number, before?: string) =>
+    api.get<Message[]>(`/conversations/${convId}/messages`, { params: { limit, before } }),
 
   // SSE Streaming message sender (tokens + statuses + final result)
   sendMessageStream: (
     convId: string,
     content: string,
+    explanationStyle: 'simple' | 'detailed',
     onStatus: (statusMsg: string) => void,
     onToken: (delta: string) => void,
     onResult: (result: QueryResultPayload) => void,
@@ -98,18 +124,26 @@ export const convApi = {
     const token = localStorage.getItem('access_token');
     const controller = new AbortController();
 
-    fetch(`${API_BASE_URL}/conversations/${convId}/messages`, {
+    const start = (accessToken: string | null) => fetch(`${API_BASE_URL}/conversations/${convId}/messages`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${accessToken}`,
       },
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, explanation_style: explanationStyle }),
       signal: controller.signal,
-    })
+    });
+    start(token)
+      .then(async response => {
+        if (response.status !== 401 || controller.signal.aborted) return response;
+        const renewed = await refreshAccessToken(token);
+        if (!renewed) throw new Error('Could not renew your session. Sign in again if the problem persists.');
+        return start(renewed);
+      })
       .then(async (response) => {
         if (!response.ok) {
-          throw new Error(`HTTP error ${response.status}`);
+          const payload = await response.json().catch(() => null);
+          throw new Error(typeof payload?.detail === 'string' ? payload.detail : `Request failed (HTTP ${response.status}).`);
         }
         const reader = response.body?.getReader();
         if (!reader) throw new Error('The server returned an empty stream');
@@ -122,7 +156,7 @@ export const convApi = {
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
 
-          const lines = buffer.split('\n\n');
+          const lines = buffer.split(/\r?\n\r?\n/);
           buffer = lines.pop() || '';
 
           for (const block of lines) {
@@ -145,94 +179,6 @@ export const convApi = {
                 onStatus(data.message);
               } else if (event === 'token') {
                 onToken(data.delta ?? '');
-              } else if (event === 'result') {
-                completed = true;
-                onResult(data);
-              } else if (event === 'error') {
-                completed = true;
-                onError(data.message);
-              }
-            } catch (e) {
-              console.error('SSE parse error', e);
-            }
-          }
-        }
-        if (!completed) throw new Error('The connection ended before a result was received');
-      })
-      .catch((err) => {
-        if (err.name !== 'AbortError') {
-          onError(err.message || 'Stream connection failed');
-        }
-      });
-
-    return () => controller.abort();
-  },
-};
-
-// --- Analysis APIs ---
-export const analysisApi = {
-  suggest: (dbId: string) =>
-    api.post<{ suggestions: string[] }>(`/databases/${dbId}/analysis/suggest`),
-  execute: (convId: string, prompt: string) =>
-    api.post<{
-      status: string;
-      chart_data?: any;
-      python_code?: string;
-      execution_ms?: number;
-      error?: string;
-    }>(`/conversations/${convId}/analysis/execute`, { prompt }),
-
-  // SSE Streaming analysis executor
-  executeStream: (
-    convId: string,
-    prompt: string,
-    onStatus: (statusMsg: string) => void,
-    onResult: (result: AnalysisResultPayload) => void,
-    onError: (err: string) => void
-  ) => {
-    const token = localStorage.getItem('access_token');
-    const controller = new AbortController();
-
-    fetch(`${API_BASE_URL}/conversations/${convId}/analysis/execute`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ prompt }),
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`HTTP error ${response.status}`);
-        }
-        const reader = response.body?.getReader();
-        if (!reader) throw new Error('The server returned an empty stream');
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let completed = false;
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-
-          const lines = buffer.split('\n\n');
-          buffer = lines.pop() || '';
-
-          for (const block of lines) {
-            if (!block.trim()) continue;
-            const eventMatch = block.match(/^event: (.*)$/m);
-            const dataMatch = block.match(/^data: (.*)$/m);
-
-            const event = eventMatch ? eventMatch[1].trim() : 'message';
-            const dataStr = dataMatch ? dataMatch[1].trim() : '';
-
-            if (!dataStr) continue;
-            try {
-              const data = JSON.parse(dataStr);
-              if (event === 'status') {
-                onStatus(data.message);
               } else if (event === 'result') {
                 completed = true;
                 onResult(data);

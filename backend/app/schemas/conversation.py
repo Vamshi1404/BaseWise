@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 from typing import Optional, Any, Literal
+from app.core.answer_style import ExplanationStyle
 
 
 class CreateConversationRequest(BaseModel):
@@ -11,10 +12,13 @@ class ConversationResponse(BaseModel):
     mode: str
     linked_database_id: str
     created_at: str
+    title: str = "New conversation"
+    updated_at: Optional[str] = None
 
 
 class SendMessageRequest(BaseModel):
     content: str
+    explanation_style: ExplanationStyle = "simple"
 
 
 class MessageResponse(BaseModel):
@@ -28,6 +32,7 @@ class MessageResponse(BaseModel):
     reasoning: Optional[str] = None
     chart_data: Optional[Any] = None
     confidence_trace: Optional[Any] = None
+    result: Optional[dict] = None
     created_at: str
 
 

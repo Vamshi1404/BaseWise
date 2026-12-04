@@ -1,350 +1,159 @@
-import React, { useId } from 'react';
 import {
-  ResponsiveContainer,
-  ComposedChart,
-  BarChart,
-  Bar,
-  Line,
-  Area,
-  PieChart,
-  Pie,
-  Cell,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  Label,
+  Area, Bar, CartesianGrid, ComposedChart, Legend, Line, PolarAngleAxis,
+  PolarGrid, PolarRadiusAxis, Radar, RadarChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import type { ChartSpec } from '../types';
-import {
-  PALETTE,
-  GRADIENTS,
-  CHART_FONT,
-  AXIS_TICK_COLOR,
-  AXIS_LINE_COLOR,
-  GRID_COLOR,
-  formatCompact,
-  formatValue,
-} from './charts/chartTheme';
 import { QueryResultTable } from './QueryResultTable';
 import { ChartTooltip } from './charts/ChartTooltip';
 import { ScatterViz } from './charts/ScatterChart';
 import { FunnelViz } from './charts/FunnelChart';
 import { TreemapViz } from './charts/TreemapChart';
+import { BklitFunnel, BklitSeries, BklitShare } from './charts/BklitCharts';
+import { AXIS_TICK_COLOR, formatCompact, formatMetricLabel, formatValue, GRID_COLOR, numberValue, seriesColor } from './charts/chartTheme';
 
-interface ChartRendererProps {
-  spec?: ChartSpec | null;
+const seriesTypes = new Set(['bar', 'grouped_bar', 'horizontal_bar', 'stacked_bar', 'percent_bar',
+  'histogram', 'line', 'area', 'step_line', 'sparkline']);
+const composedTypes = new Set(['stacked_area', 'range_area', 'combo', 'pareto', 'waterfall']);
+const tick = { fill: AXIS_TICK_COLOR, fontSize: 11 };
+
+type Row = ChartSpec['data'][number];
+
+function Heatmap({ rows, x, y, metric }: { rows: Row[]; x: string; y: string; metric: string }) {
+  const rowLabels = [...new Set(rows.map(row => String(row[y])))];
+  const columns = [...new Set(rows.map(row => String(row[x])))];
+  const grid = new Map(rows.map(row => [JSON.stringify([String(row[y]), String(row[x])]), numberValue(row[metric])]));
+  const values = [...grid.values()].filter(value => value !== null);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  return <div className="chart-heatmap">
+    <table aria-label={formatMetricLabel(metric)}>
+      <thead><tr><th scope="col">{formatMetricLabel(y)} / {formatMetricLabel(x)}</th>
+        {columns.map(label => <th key={label} scope="col">{label}</th>)}
+      </tr></thead>
+      <tbody>{rowLabels.map(label => <tr key={label}><th scope="row">{label}</th>
+        {columns.map(column => {
+          const value = grid.get(JSON.stringify([label, column]));
+          const intensity = value == null ? 0 : max === min ? 35 : 12 + 58 * (value - min) / (max - min);
+          return <td key={column} style={{ background: `color-mix(in srgb, var(--chart-olive) ${intensity}%, var(--paper))` }}>
+            {formatValue(value)}
+          </td>;
+        })}
+      </tr>)}</tbody>
+    </table>
+  </div>;
 }
 
-/* Recharts defs: one vertical gradient per series for bars, a horizontal
- * stroke gradient for lines, and a soft vertical fade for area fills. */
-const ChartDefs: React.FC<{ prefix: string; count: number }> = ({ prefix, count }) => (
-  <defs>
-    {Array.from({ length: count }, (_, i) => {
-      const g = GRADIENTS[i % GRADIENTS.length];
-      return (
-        <React.Fragment key={i}>
-          <linearGradient id={`${prefix}-bar-${i}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={g.top} />
-            <stop offset="100%" stopColor={g.base} />
-          </linearGradient>
-          <linearGradient id={`${prefix}-line-${i}`} x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor={g.top} />
-            <stop offset="100%" stopColor={g.base} />
-          </linearGradient>
-          <linearGradient id={`${prefix}-area-${i}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={g.base} stopOpacity={0.28} />
-            <stop offset="100%" stopColor={g.base} stopOpacity={0.02} />
-          </linearGradient>
-        </React.Fragment>
-      );
-    })}
-  </defs>
-);
+export function ChartRenderer({ spec }: { spec?: ChartSpec | null }) {
+  if (!spec || !Array.isArray(spec.data) || !spec.data.length) return null;
+  const { type = 'bar', title } = spec;
+  const rows = spec.data;
+  const fields = [...new Set(rows.flatMap(Object.keys))];
+  const x = spec.x_key || fields[0];
+  const keys = [...new Set(spec.y_keys?.length ? spec.y_keys : fields.filter(key => key !== x))];
+  const metric = spec.value_key || keys[0];
+  const z = spec.z_key;
+  const table = <QueryResultTable rows={rows} rowCount={rows.length} />;
+  if (type === 'table') return table;
 
-interface LegendEntry {
-  value?: React.ReactNode;
-  color?: string;
-  dataKey?: string | number;
-  type?: string;
-}
+  const numericFields = new Set([...keys, metric, spec.z_key, ...(['scatter', 'bubble'].includes(type) ? [x] : [])]);
+  const normalize = (items: Row[]): Row[] => items.map(row => Object.fromEntries(Object.entries(row).map(([key, value]) => [
+    key, key === 'children' && Array.isArray(value) ? normalize(value)
+      : numericFields.has(key) ? numberValue(value) : value,
+  ])));
+  let data = normalize(rows);
+  const numericKeys = keys.filter(key => data.some(row => row[key] != null));
+  const normalizedSpec = { ...spec, data, x_key: x, y_keys: numericKeys };
+  const withContainer = (chart: React.ReactElement) => <ResponsiveContainer width="100%" height="100%">{chart}</ResponsiveContainer>;
+  const nonnegative = !!metric && data.every(row => typeof row[metric] === 'number' && row[metric] >= 0);
+  let plot: React.ReactNode;
+  let engine = 'recharts';
 
-/* Custom legend — small colored dots + app font, matching the dark UI. */
-const ChartLegend: React.FC<{ payload?: LegendEntry[] }> = ({ payload }) => {
-  const visible = (payload ?? []).filter((entry) => entry.type !== 'none');
-  if (visible.length === 0) return null;
-  return (
-    <ul className="chart-legend">
-      {visible.map((entry, i) => {
-        const color =
-          entry.color && !String(entry.color).startsWith('url(')
-            ? entry.color
-            : PALETTE[i % PALETTE.length];
-        return (
-          <li key={`${String(entry.value ?? entry.dataKey ?? '')}-${i}`}>
-            <span className="chart-legend-dot" style={{ background: color }} />
-            <span>{entry.value}</span>
-          </li>
-        );
-      })}
-    </ul>
-  );
-};
-
-interface DonutCenterProps {
-  viewBox?: { cx?: number; cy?: number };
-  total: number;
-  caption: string;
-}
-
-/* Centered total inside the donut hole. */
-const DonutCenter: React.FC<DonutCenterProps> = ({ viewBox, total, caption }) => {
-  const cx = viewBox?.cx ?? 0;
-  const cy = viewBox?.cy ?? 0;
-  return (
-    <g pointerEvents="none">
-      <text x={cx} y={cy - 2} textAnchor="middle" className="donut-total-text">
-        {formatValue(total)}
-      </text>
-      <text x={cx} y={cy + 15} textAnchor="middle" className="donut-caption-text">
-        {caption}
-      </text>
-    </g>
-  );
-};
-
-/* Percentage labels around the donut (only for small slices counts). */
-const renderPieLabel = (props: {
-  cx?: number;
-  cy?: number;
-  midAngle?: number;
-  innerRadius?: number;
-  outerRadius?: number;
-  percent?: number;
-  index?: number;
-}): React.ReactElement => {
-  const cx = props.cx ?? 0;
-  const cy = props.cy ?? 0;
-  const midAngle = props.midAngle ?? 0;
-  const innerRadius = props.innerRadius ?? 0;
-  const outerRadius = props.outerRadius ?? 0;
-  const percent = props.percent ?? 0;
-  const radius = (innerRadius + outerRadius) / 2;
-  const rad = (-midAngle * Math.PI) / 180;
-  const x = cx + radius * Math.cos(rad);
-  const y = cy + radius * Math.sin(rad);
-  return (
-    <text
-      x={x}
-      y={y}
-      className="pie-label-text"
-      textAnchor={x > cx ? 'start' : 'end'}
-      dominantBaseline="central"
-    >
-      {`${Math.round(percent * 100)}%`}
-    </text>
-  );
-};
-
-export const ChartRenderer: React.FC<ChartRendererProps> = ({ spec }) => {
-  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
-
-  if (!spec) return null;
-
-  const { type = 'bar', title, x_key, y_keys = [] } = spec;
-  const rawData = Array.isArray(spec.data) ? spec.data : [];
-  if (type === 'table') return rawData.length ? <QueryResultTable rows={rawData} rowCount={rawData.length} /> : null;
-  if (!rawData.length) return null;
-  const inferredKeys = y_keys.length ? y_keys : Object.keys(rawData[0] || {}).filter(key => key !== (x_key || Object.keys(rawData[0] || {})[0]));
-  const numericKeys = new Set([...inferredKeys, ...(spec.z_key ? [spec.z_key] : []), ...(spec.value_key ? [spec.value_key] : []), ...(type === 'scatter' && x_key ? [x_key] : [])]);
-  const normalize = (rows: Record<string, any>[]): Record<string, any>[] => rows.map(row => {
-    const copy = { ...row };
-    for (const key of numericKeys) {
-      if (typeof copy[key] === 'string' && copy[key].trim() !== '' && Number.isFinite(Number(copy[key].replace(/,/g, '')))) copy[key] = Number(copy[key].replace(/,/g, ''));
+  if (seriesTypes.has(type) && numericKeys.length) {
+    if (type === 'percent_bar') {
+      data = data.flatMap(row => {
+        const total = numericKeys.reduce((sum, key) => sum + (row[key] ?? 0), 0);
+        if (total <= 0 || numericKeys.some(key => row[key] < 0)) return [];
+        return [{ ...row, ...Object.fromEntries(numericKeys.map(key => [key, row[key] == null ? null : row[key] * 100 / total])) }];
+      });
     }
-    if (Array.isArray(copy.children)) copy.children = normalize(copy.children);
-    return copy;
-  });
-  const data = normalize(rawData);
-  const normalizedSpec = { ...spec, data };
+    if (data.length) {
+      engine = 'bklit';
+      plot = <BklitSeries type={type} data={data} x={x} keys={numericKeys} />;
+    }
+  } else if (['pie', 'donut'].includes(type) && nonnegative && data.some(row => row[metric] > 0)) {
+    engine = 'bklit';
+    plot = <BklitShare data={data} x={x} metric={metric} donut={type === 'donut' || !spec.value_key} />;
+  } else if (type === 'funnel' && nonnegative && data[0][metric] > 0) {
+    if (data.every((row, i) => i === 0 || row[metric] <= data[i - 1][metric])) {
+      engine = 'bklit';
+      plot = <BklitFunnel data={data} x={x} metric={metric} />;
+    } else {
+      plot = withContainer(<FunnelViz spec={normalizedSpec} />);
+    }
+  } else if (['scatter', 'bubble'].includes(type) && numericKeys.length) {
+    const points = data.filter(row => row[x] != null && row[numericKeys[0]] != null
+      && (type === 'scatter' || (spec.z_key && row[spec.z_key] >= 0 && row[spec.z_key] != null)));
+    if (points.length) plot = withContainer(<ScatterViz spec={{ ...normalizedSpec, data: points }} />);
+  } else if (type === 'treemap' && data.some(row => Array.isArray(row.children))) {
+    plot = withContainer(<TreemapViz spec={normalizedSpec} />);
+  } else if (type === 'heatmap' && z && keys[0] && data.some(row => row[z] != null)) {
+    engine = 'html';
+    plot = <Heatmap rows={rows} x={x} y={keys[0]} metric={z} />;
+  } else if (type === 'radar' && numericKeys.length && data.length >= 3) {
+    plot = withContainer(<RadarChart data={data} margin={{ top: 12, right: 32, bottom: 12, left: 32 }}>
+      <PolarGrid stroke={GRID_COLOR} /><PolarAngleAxis dataKey={x} tick={tick} />
+      <PolarRadiusAxis tick={tick} /><Tooltip content={props => <ChartTooltip {...props} />} /><Legend />
+      {numericKeys.map((key, i) => <Radar key={key} dataKey={key} name={formatMetricLabel(key)}
+        stroke={seriesColor(i)} fill={seriesColor(i)} fillOpacity={0.18} isAnimationActive={false} />)}
+    </RadarChart>);
+  } else if (composedTypes.has(type) && numericKeys.length) {
+    const [first, second] = numericKeys;
+    let derived = '__chart_amount';
+    while (fields.includes(derived)) derived = `_${derived}`;
+    const isPareto = type === 'pareto' && nonnegative;
+    if (isPareto) {
+      const total = data.reduce((sum, row) => sum + row[metric], 0);
+      let cumulative = 0;
+      if (total > 0) data = [...data].sort((a, b) => b[metric] - a[metric]).map(row => ({
+        ...row, [derived]: 100 * (cumulative += row[metric]) / total,
+      }));
+    }
+    if (type === 'range_area') data = data.map(row => ({ ...row,
+      [derived]: row[first] != null && row[second] != null && row[first] <= row[second] ? [row[first], row[second]] : null,
+    }));
+    if (type === 'waterfall') {
+      let current = 0;
+      data = data.map(row => {
+        if (row[first] == null) return row;
+        const next = current + row[first];
+        const start = current;
+        current = next;
+        return { ...row, [derived]: [start, next] };
+      });
+    }
+    if ((type !== 'pareto' && type !== 'range_area') || data.some(row => row[derived] != null)) {
+      plot = withContainer(<ComposedChart data={data} margin={{ top: 8, right: 14, bottom: 12 }}>
+        <CartesianGrid vertical={false} stroke={GRID_COLOR} strokeDasharray="4 6" />
+        <XAxis dataKey={x} tick={tick} minTickGap={14} /><YAxis tick={tick} tickFormatter={formatCompact} />
+        {isPareto && <YAxis yAxisId="percent" orientation="right" domain={[0, 100]} tick={tick} tickFormatter={value => `${value}%`} />}
+        <Tooltip content={props => <ChartTooltip {...props} />} /><Legend />
+        {type === 'stacked_area' && numericKeys.map((key, i) => <Area key={key} dataKey={key} name={formatMetricLabel(key)}
+          stackId="total" stroke={seriesColor(i)} fill={seriesColor(i)} fillOpacity={0.48} isAnimationActive={false} />)}
+        {type === 'range_area' && <Area dataKey={derived} name={`${formatMetricLabel(first)} – ${formatMetricLabel(second)}`}
+          stroke={seriesColor(0)} fill={seriesColor(0)} fillOpacity={0.24} isAnimationActive={false} />}
+        {type === 'waterfall' && <Bar dataKey={derived} name="Running total range" fill={seriesColor(0)} isAnimationActive={false} />}
+        {isPareto && <Bar dataKey={metric} name={formatMetricLabel(metric)} fill={seriesColor(0)} isAnimationActive={false} />}
+        {isPareto && <Line yAxisId="percent" dataKey={derived} name="Cumulative %" stroke={seriesColor(4)} strokeWidth={2} isAnimationActive={false} />}
+        {type === 'combo' && <Bar dataKey={first} name={formatMetricLabel(first)} fill={seriesColor(0)} isAnimationActive={false} />}
+        {type === 'combo' && numericKeys.slice(1).map((key, i) => <Line key={key} dataKey={key} name={formatMetricLabel(key)}
+          stroke={seriesColor(i + 3)} strokeWidth={2} isAnimationActive={false} />)}
+      </ComposedChart>);
+    }
+  }
 
-  const keys = Object.keys(data[0] || {});
-  const xAxisKey = x_key || keys[0] || 'label';
-  const valueKeys = y_keys.length > 0 ? y_keys : keys.slice(1);
-  const valueKey = spec.value_key || valueKeys[0] || keys[1];
-
-  const longLabels = data.some((d) => String(d[xAxisKey] ?? '').length > 12);
-  const largeSet = data.length > 16;
-  const animDuration = largeSet ? 500 : 750;
-  const heightClass = largeSet || valueKeys.length > 1 ? 'h-80' : 'h-72';
-
-  const axisTick = { fill: AXIS_TICK_COLOR, fontSize: 11, fontFamily: CHART_FONT };
-  const xAxisProps = {
-    dataKey: xAxisKey,
-    tick: axisTick,
-    tickLine: false as const,
-    axisLine: { stroke: AXIS_LINE_COLOR },
-    tickMargin: 10,
-    interval: 0 as const,
-    angle: longLabels ? -30 : 0,
-    textAnchor: (longLabels ? 'end' : 'middle') as 'end' | 'middle',
-    height: longLabels ? 64 : 36,
-  };
-  const yAxisProps = {
-    tick: axisTick,
-    tickLine: false as const,
-    axisLine: false as const,
-    width: 48,
-    tickFormatter: formatCompact,
-  };
-
-  const cartesianMargin = { top: 8, right: 12, left: 0, bottom: longLabels ? 22 : 4 };
-
-  const renderCartesianGrid = (
-    <CartesianGrid strokeDasharray="4 8" vertical={false} stroke={GRID_COLOR} />
-  );
-
-  const renderLegend = <Legend content={<ChartLegend />} />;
-
-  return (
-    <div className="rounded-2xl glass-card p-6 border border-slate-800 space-y-4 animate-fade-in">
-      {title && (
-        <div className="flex items-center justify-between">
-          <h4 className="text-sm font-bold text-slate-100">{title}</h4>
-          <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-slate-800 text-cyan-400">
-            {type === 'pie' ? 'donut' : `${type} chart`}
-          </span>
-        </div>
-      )}
-
-      {spec.summary && (
-        <p className="text-xs text-slate-300 bg-slate-900/60 p-3 rounded-xl border border-slate-800">
-          {spec.summary}
-        </p>
-      )}
-
-      <div className={`w-full pt-2 ${heightClass}`} style={{ fontFamily: CHART_FONT }}>
-        <ResponsiveContainer width="100%" height="100%">
-          {type === 'scatter' ? (
-            <ScatterViz spec={normalizedSpec} />
-          ) : type === 'funnel' ? (
-            <FunnelViz spec={normalizedSpec} />
-          ) : type === 'treemap' ? (
-            <TreemapViz spec={normalizedSpec} />
-          ) : type === 'line' || type === 'area' ? (
-            <ComposedChart data={data} margin={cartesianMargin}>
-              <ChartDefs prefix={uid} count={valueKeys.length} />
-              {renderCartesianGrid}
-              <XAxis {...xAxisProps} />
-              <YAxis {...yAxisProps} />
-              <Tooltip
-                content={(props) => <ChartTooltip {...props} />}
-                cursor={{ stroke: AXIS_LINE_COLOR, strokeDasharray: '3 3' }}
-              />
-              {renderLegend}
-              {valueKeys.map((key, i) => (
-                <Area
-                  key={`area-${key}`}
-                  dataKey={key}
-                  name={String(key)}
-                  type="monotone"
-                  stroke="none"
-                  fill={`url(#${uid}-area-${i})`}
-                  legendType="none"
-                  isAnimationActive
-                  animationDuration={animDuration}
-                  animationEasing="ease-in-out"
-                />
-              ))}
-              {valueKeys.map((key, i) => (
-                <Line
-                  key={`line-${key}`}
-                  dataKey={key}
-                  name={String(key)}
-                  type="monotone"
-                  stroke={`url(#${uid}-line-${i})`}
-                  strokeWidth={2.5}
-                  strokeLinecap="round"
-                  dot={
-                    largeSet
-                      ? false
-                      : { r: 3.5, strokeWidth: 0, fill: GRADIENTS[i % GRADIENTS.length].top }
-                  }
-                  activeDot={{ r: 5, strokeWidth: 0 }}
-                  isAnimationActive
-                  animationDuration={animDuration}
-                  animationEasing="ease-in-out"
-                  animationBegin={120}
-                />
-              ))}
-            </ComposedChart>
-          ) : type === 'pie' ? (
-            <PieChart margin={{ top: 8, right: 8, left: 8, bottom: 8 }}>
-              <Tooltip content={(props) => <ChartTooltip {...props} />} />
-              {renderLegend}
-              <Pie
-                data={data}
-                dataKey={valueKey}
-                nameKey={xAxisKey}
-                cx="50%"
-                cy="46%"
-                innerRadius="56%"
-                outerRadius="88%"
-                paddingAngle={2.5}
-                cornerRadius={6}
-                stroke="#0B0F17"
-                strokeWidth={2}
-                labelLine={false}
-                label={data.length <= 10 ? renderPieLabel : false}
-                isAnimationActive
-                animationDuration={animDuration}
-                animationEasing="ease-out"
-              >
-                <Label
-                  content={
-                    <DonutCenter
-                      total={data.reduce((sum, d) => sum + (Number(d[valueKey]) || 0), 0)}
-                      caption={String(valueKey)}
-                    />
-                  }
-                  position="center"
-                />
-                {data.map((_, index) => (
-                  <Cell key={`cell-${index}`} fill={PALETTE[index % PALETTE.length]} />
-                ))}
-              </Pie>
-            </PieChart>
-          ) : (
-            <BarChart
-              data={data}
-              margin={cartesianMargin}
-              barCategoryGap="26%"
-              barGap={5}
-            >
-              <ChartDefs prefix={uid} count={valueKeys.length} />
-              {renderCartesianGrid}
-              <XAxis {...xAxisProps} />
-              <YAxis {...yAxisProps} />
-              <Tooltip content={(props) => <ChartTooltip {...props} />} cursor={{ fill: 'rgba(148, 163, 184, 0.07)' }} />
-              {renderLegend}
-              {valueKeys.map((key, i) => (
-                <Bar
-                  key={key}
-                  dataKey={key}
-                  name={String(key)}
-                  fill={`url(#${uid}-bar-${i})`}
-                  radius={[5, 5, 0, 0]}
-                  maxBarSize={44}
-                  isAnimationActive
-                  animationDuration={animDuration}
-                  animationEasing="ease-out"
-                />
-              ))}
-            </BarChart>
-          )}
-        </ResponsiveContainer>
-      </div>
-    </div>
-  );
-};
+  return <section className="chart-panel" aria-label={title || `${type} chart`}>
+    {title && <h4>{title}</h4>}
+    {spec.summary && <p>{spec.summary}</p>}
+    {plot ? <div className="chart-plot" data-chart-type={type} data-chart-engine={engine}>{plot}</div> : table}
+  </section>;
+}

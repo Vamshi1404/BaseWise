@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
-import { ArrowRight, Database, Layers3, Sparkles, ChartNoAxesCombined } from 'lucide-react';
-import { authApi } from '../api/client';
+import { AccountPage } from '../components/AccountPage';
 
-export const LoginPage: React.FC<{ onLoginSuccess: () => void; onSwitchToRegister: () => void }> = ({ onLoginSuccess, onSwitchToRegister }) => {
-  const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [loading, setLoading] = useState(false); const [error, setError] = useState('');
-  const submit = async (e: React.FormEvent) => { e.preventDefault(); setLoading(true); setError(''); try { const res = await authApi.login({ email, password }); localStorage.setItem('access_token', res.data.access_token); localStorage.setItem('refresh_token', res.data.refresh_token); onLoginSuccess(); } catch (err: any) { setError(err.response?.data?.detail || (!err.response ? 'Cannot reach the server. Check your connection and try again.' : 'Invalid email or password.')); } finally { setLoading(false); } };
-  return <div className="auth-layout"><section className="auth-story"><div className="brand"><span className="brand-mark"><Database size={19}/></span><span>basewise<span className="brand-dot">.</span></span></div><div className="auth-story-content"><div className="eyebrow"><span className="status-dot"/> YOUR DATA, IN CONVERSATION</div><h1>Your database,<br/><em>made readable.</em></h1><p>Ask questions, inspect the SQL, and explore the results.</p><div className="story-card"><div className="story-card-top"><span><Layers3 size={16}/> YOUR WORKSPACE</span><span>01 / 03</span></div><div className="story-prompt">How is revenue trending this year?</div><div className="story-chart"><span/><span/><span/><span/><span/><span/><span/><span/></div><div className="story-card-bottom"><span><Sparkles size={15}/> Answers with context</span><ChartNoAxesCombined size={18}/></div></div></div><div className="auth-footer">Database workspace <span>BASEWISE / 01</span></div></section><main className="auth-main"><div className="auth-form-wrap"><div className="mobile-brand brand"><span className="brand-mark"><Database size={19}/></span>basewise<span className="brand-dot">.</span></div><div className="eyebrow muted-eyebrow">WELCOME BACK</div><h2>Sign in to Basewise</h2><p className="auth-subtitle">Enter your account details to continue.</p>{error && <div className="form-error" role="alert">{error}</div>}<form onSubmit={submit} className="auth-form"><label>Email address<input type="email" autoComplete="email" placeholder="you@company.com" value={email} onChange={e => setEmail(e.target.value)} required/></label><label>Password<input type="password" autoComplete="current-password" placeholder="Enter your password" value={password} onChange={e => setPassword(e.target.value)} required/></label><button className="primary-button" disabled={loading} type="submit"><span>{loading ? 'Signing in...' : 'Sign in'}</span><ArrowRight size={18}/></button></form><p className="auth-switch">New to Basewise? <button onClick={onSwitchToRegister}>Create an account</button></p></div><div className="auth-main-footer">BASEWISE / DATABASE WORKSPACE</div></main></div>;
-};
+interface LoginPageProps {
+  onLoginSuccess: () => void;
+  onSwitchToRegister: () => void;
+}
+
+export function LoginPage({ onLoginSuccess, onSwitchToRegister }: LoginPageProps) {
+  return <AccountPage mode="login" onSuccess={onLoginSuccess} onSwitch={onSwitchToRegister} />;
+}

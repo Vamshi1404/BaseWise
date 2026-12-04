@@ -1,7 +1,5 @@
 /*
- * Chart theme — derived from the app's existing dark theme
- * (index.css tokens + Tailwind slate/cyan/blue/violet palette used across
- * Navbar, badges, cards and buttons) so charts feel native to Basewise.
+ * Olive & Clay chart theme.
  */
 
 export interface ChartColor {
@@ -10,20 +8,29 @@ export interface ChartColor {
 }
 
 /** Solid palette — used for pie/donut slices and legend dots. */
-export const PALETTE: string[] = ['#d6b77b', '#8fa9a0', '#9daac0', '#c48f82', '#a99cb5', '#8dabae', '#c2b1a1', '#a2b88f', '#cb9d6d', '#9e9f98'];
+export const PALETTE: string[] = ['var(--chart-olive)', '#adcf20', '#999a96', '#d1ab9b', '#a27660', '#797853', '#bec1a3', '#b88e73', '#74706a', '#a7955a'];
+export const seriesColor = (index: number) => PALETTE[index % PALETTE.length];
+
+export function numberValue(value: unknown): number | null {
+  if (typeof value === 'string' && value.trim()) value = Number(value.replace(/,/g, ''));
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
 
 /** Flat series colors keep charts legible without decorative gradients. */
 export const GRADIENTS: ChartColor[] = PALETTE.map(color => ({ top: color, base: color }));
 
 export const CHART_FONT = "'Inter', system-ui, -apple-system, sans-serif";
 
-export const AXIS_TICK_COLOR = '#94A3B8';            // slate-400
-export const AXIS_LINE_COLOR = '#1E293B';            // slate-800
-export const GRID_COLOR = 'rgba(148, 163, 184, 0.10)';
-export const TOOLTIP_BG = 'rgba(15, 23, 42, 0.96)'; // slate-900
-export const TOOLTIP_BORDER = '#334155';            // slate-700
+export const AXIS_TICK_COLOR = 'var(--muted)';
+export const AXIS_LINE_COLOR = 'var(--muted)';
+export const GRID_COLOR = 'var(--line)';
 
 const compactFormatter = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+
+export function formatMetricLabel(key: string) {
+  const label = key.replace(/_/g, ' ').replace(/\bpct\b/gi, '%').trim();
+  return label ? label[0].toLocaleUpperCase() + label.slice(1) : key;
+}
 
 /** 1234 -> "1,234", 1.2M+, 45k style for axis ticks. */
 export function formatCompact(value: unknown): string {

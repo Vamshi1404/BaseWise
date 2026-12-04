@@ -189,6 +189,15 @@ class TestPass1SelfHealing:
 
 
 class TestExecutionRetry:
+    def test_failed_write_is_never_automatically_replayed(self):
+        result, model, sandbox = _run_pipeline(
+            complete_side_effect=[PASS1_HIGH_WRITE, PASS2_WRITE],
+            sandbox_side_effect=[_fail_result("Connection closed before confirmation")],
+        )
+        assert result["status"] == "error"
+        assert model.await_count == 2
+        sandbox.assert_called_once()
+
     def test_failed_run_repairs_and_retries(self):
         result, mock, sandbox = _run_pipeline(
             complete_side_effect=[PASS1_OK, PASS2_OK, REPAIR_OK],

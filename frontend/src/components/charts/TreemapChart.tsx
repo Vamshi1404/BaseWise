@@ -62,7 +62,8 @@ const TreemapCell: React.FC<TreemapCellProps> = ({
     return null;
   }
   const isParent = depth === 0;
-  const fill = isParent ? '#1E293B' : GRADIENTS[(index ?? 0) % GRADIENTS.length].base;
+  const fill = isParent ? 'var(--inset)' : GRADIENTS[(index ?? 0) % GRADIENTS.length].base;
+  const ink = isParent ? 'var(--ink)' : fill === GRADIENTS[0].base ? 'var(--chart-olive-ink, #fff)' : '#222119';
   const padX = 6;
   const padTop = 10;
   const labelArea = width - padX * 2;
@@ -81,14 +82,14 @@ const TreemapCell: React.FC<TreemapCellProps> = ({
         rx={4}
         fill={fill}
         fillOpacity={isParent ? 1 : 0.92}
-        stroke="#0B0F17"
+        stroke="var(--paper)"
         strokeWidth={1.5}
       />
       {height > 22 && width > 30 && (
         <text
           x={x + padX}
           y={isParent ? y + height / 2 : y + padTop}
-          fill={isParent ? '#94A3B8' : '#E2E8F0'}
+          fill={ink}
           fontSize={11}
           fontWeight={isParent ? 700 : 500}
           fontFamily={CHART_FONT}
@@ -102,7 +103,7 @@ const TreemapCell: React.FC<TreemapCellProps> = ({
         <text
           x={x + padX}
           y={y + height - 10}
-          fill="#94A3B8"
+          fill={ink}
           fontSize={10}
           fontFamily={CHART_FONT}
           textAnchor="start"
@@ -130,11 +131,9 @@ export const TreemapViz: React.FC<TreemapVizProps> = ({ spec }) => {
       data={data}
       dataKey={valueKey}
       nameKey="name"
-      stroke="#0B0F17"
+      stroke="var(--paper)"
       content={<TreemapCell valueKey={valueKey} />}
-      isAnimationActive
-      animationDuration={750}
-      animationEasing="ease-out"
+      isAnimationActive={false}
     >
       <Tooltip content={<TreemapTooltip valueKey={valueKey} />} />
     </Treemap>

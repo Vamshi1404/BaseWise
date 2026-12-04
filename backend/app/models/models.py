@@ -58,7 +58,7 @@ class Conversation(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     linked_database_id = Column(UUID(as_uuid=True), ForeignKey("linked_databases.id", ondelete="CASCADE"), nullable=False)
-    # mode enforces query/analysis thread separation (project.md Section 5)
+    # Legacy thread category. Notebook turns use the same routing in either category.
     mode = Column(Enum("query", "analysis", name="conversation_mode"), nullable=False, default="query")
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 

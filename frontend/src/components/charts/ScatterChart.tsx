@@ -55,7 +55,7 @@ const ScatterTooltip: React.FC<ScatterTooltipProps> = ({
         </div>
         {zKey && d[zKey] !== undefined && (
           <div className="chart-tooltip-row">
-            <span className="chart-tooltip-dot" style={{ background: '#8B5CF6' }} />
+            <span className="chart-tooltip-dot" style={{ background: '#a27660' }} />
             <span className="chart-tooltip-name">{zKey}</span>
             <span className="chart-tooltip-value">{formatValue(d[zKey])}</span>
           </div>
@@ -123,11 +123,9 @@ export const ScatterViz: React.FC<ScatterVizProps> = ({ spec }) => {
         dataKey={yKey}
         fill={`url(#${uid}-scatter)`}
         fillOpacity={0.9}
-        stroke="#0B0F17"
+        stroke="var(--paper)"
         strokeWidth={1}
-        isAnimationActive
-        animationDuration={750}
-        animationEasing="ease-out"
+        isAnimationActive={false}
       />
     </ScatterChart>
   );

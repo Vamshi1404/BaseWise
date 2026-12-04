@@ -17,6 +17,8 @@ htmlcov/
 node_modules/
 dist/
 dist-ssr/
+/frontend/test-results/
+/frontend/playwright-report/
 *.local
 
 # Logs
@@ -46,3 +48,6 @@ lerna-debug.log*
 
 # Local design skill checkout
 /garden-skills/
+
+# Local paper drafts and evaluation exports
+/paper/

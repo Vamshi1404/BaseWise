@@ -63,7 +63,7 @@ export const FunnelViz: React.FC<FunnelVizProps> = ({ spec }) => {
   const valueKey = y_keys[0] || keys[1] || 'value';
   const first = Number(data[0]?.[valueKey]) || 0;
 
-  const animDuration = data.length > 8 ? 500 : 750;
+
 
   return (
     <FunnelChart margin={{ top: 8, right: 48, left: 8, bottom: 4 }}>
@@ -72,21 +72,20 @@ export const FunnelViz: React.FC<FunnelVizProps> = ({ spec }) => {
         data={data}
         dataKey={valueKey}
         nameKey={nameKey}
-        isAnimationActive
-        animationDuration={animDuration}
-        animationEasing="ease-out"
-        stroke="#0B0F17"
+        isAnimationActive={false}
+        stroke="var(--paper)"
         strokeWidth={2}
       >
         <LabelList
+          dataKey={valueKey}
           position="right"
           fill={AXIS_TICK_COLOR}
           fontSize={11}
           fontFamily={CHART_FONT}
           stroke="none"
           formatter={(value: unknown) => {
-            const pct = first > 0 ? Math.round((Number(value) / first) * 100) : 100;
-            return `${pct}%`;
+            const count = Number(value);
+            return first > 0 && value != null && Number.isFinite(count) ? `${Math.round((count / first) * 100)}%` : '';
           }}
         />
         {data.map((_, i) => (
