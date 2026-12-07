@@ -40,7 +40,19 @@ test.beforeEach(async ({ page }) => {
     if (path === '/conversations/old-analysis/messages') {
       return route.fulfill({ json: [{
         id: 'old-answer', role: 'assistant', conversation_id: oldThread.id, created_at: date,
-        content: 'Previous shipment analysis.',
+        content: [
+          'Previous shipment analysis.',
+          '',
+          '## Recommendations',
+          '',
+          '1. **Boost driver acceptance rate**',
+          '   - *Finding:* Only 33.3% of ride requests are accepted.',
+          '   - Check the `accepted_requests` metric.',
+          '',
+          '| Metric | Rate |',
+          '| --- | --- |',
+          '| Acceptance | 33.3% |',
+        ].join('\n'),
       }] });
     }
     if (path.endsWith('/messages') && request.method() === 'GET') return route.fulfill({ json: savedMessages[path] ?? [] });
@@ -65,14 +77,14 @@ test.beforeEach(async ({ page }) => {
             ? 'Lake Freight shipped nearly twice as many orders as Harbor Logistics, but its on-time rate was lower.\n\nLake completed 96 of 120 shipments on time (80%). Harbor completed 51 of 60 on time (85%). Lake accounted for 24 of the 33 late shipments, making it the clearest place to investigate delays.\n\nStart by breaking down Lake’s late shipments by route and time of day. The carrier figures alone cannot establish the cause.'
             : analysis ? 'Delivery times increased with distance.' : 'Two carriers shipped orders. Lake Freight handled half the shipments.',
           sql_generated: analysis ? null : 'SELECT carrier FROM shipments',
-          reasoning: analysis ? null : 'The shipments table has the carrier field.',
+          reasoning: analysis ? null : 'The shipments table has the **carrier** field.',
           confidence_score: analysis ? null : 0.91,
           confidence_label: analysis ? null : 'high',
           chart_data: report ? {
             type: 'bar', title: 'On-time delivery by carrier', data: [{ carrier: 'Lake Freight', on_time_pct: 80 }, { carrier: 'Harbor', on_time_pct: 85 }],
             x_key: 'carrier', y_keys: ['on_time_pct'],
           } : funnel
-            ? { type: 'funnel', title: 'Shipment funnel', data: [{ stage: 'Requested', count: 20 }, { stage: 'Completed', count: 5 }], x_key: 'stage', y_keys: ['count'] }
+            ? { type: 'funnel', title: 'Shipment funnel', data: [{ stage: 'Requested', count: 20 }, { stage: 'Completed after carrier confirmation', count: 5 }], x_key: 'stage', y_keys: ['count'] }
             : analysis ? {
               type: 'scatter', title: 'Distance and delivery time', data: [{ distance: 10, time: 20 }], x_key: 'distance', y_keys: ['time'],
               additional_charts: [{ type: 'bar', title: 'Deliveries by carrier', data: [{ carrier: 'Lake Freight', deliveries: 2 }], x_key: 'carrier', y_keys: ['deliveries'] }],
@@ -130,6 +142,7 @@ test('sends SQL and chart requests through one thread with per-request explanati
   await expect(reason).toHaveAttribute('aria-expanded', 'false');
   await reason.click();
   await expect(footer.getByText('The shipments table has the carrier field.')).toBeVisible();
+  await expect(footer.locator('strong')).toHaveText('carrier');
   await expect(reply).toHaveCSS('border-top-width', '2px');
   await expect(reply).toHaveCSS('border-top-color', 'rgb(0, 0, 0)');
   await expect(page.getByText('SELECT carrier FROM shipments')).toBeHidden();
@@ -152,8 +165,8 @@ test('sends SQL and chart requests through one thread with per-request explanati
   await expect(page.getByRole('heading', { name: /^(Analysis|Query) result$/ })).toHaveCount(0);
 });
 
-test('resizes a funnel and renders numeric stage percentages', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+test('gives an overflowing funnel the full notebook width and fits its labels on phones', async ({ page }) => {
+  await page.setViewportSize({ width: 1700, height: 900 });
   await openNotebook(page);
   await page.getByRole('textbox', { name: 'Ask your database a question' }).fill('Show funnel for shipments');
   await page.getByRole('button', { name: 'Run query' }).click();
@@ -161,9 +174,18 @@ test('resizes a funnel and renders numeric stage percentages', async ({ page }) 
   await expect(chart.getByText('25%', { exact: true })).toBeVisible();
   await expect(chart.getByText('NaN%')).toHaveCount(0);
   await expect(chart).toHaveCSS('border-top-width', '1px');
+  const body = page.locator('.notebook-result-body').filter({ has: chart });
+  const stage = chart.getByText('Completed after carrier confirmation', { exact: true });
+  await expect(body).toHaveAttribute('data-wide-charts', 'true');
+  await expect.poll(async () => (await body.boundingBox())!.width - (await chart.boundingBox())!.width).toBeLessThan(2);
   const desktop = await chart.boundingBox();
   await page.setViewportSize({ width: 375, height: 760 });
   await expect.poll(async () => (await chart.boundingBox())?.width ?? Infinity).toBeLessThan(desktop!.width);
+  await expect.poll(async () => {
+    const [labelBox, chartBox] = await Promise.all([stage.boundingBox(), chart.boundingBox()]);
+    return labelBox!.x + labelBox!.width - (chartBox!.x + chartBox!.width);
+  }).toBeLessThanOrEqual(0);
+  await expect.poll(() => page.locator('.chat-scroll').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
 });
 
 test('keeps older threads accessible after creating a new notebook thread', async ({ page }) => {
@@ -176,6 +198,12 @@ test('keeps older threads accessible after creating a new notebook thread', asyn
   await expect(page).toHaveURL(/thread=old-analysis/);
   await page.reload();
   await expect(page.getByText('Previous shipment analysis.')).toBeVisible();
+  const savedReply = page.getByRole('article', { name: 'Response' });
+  await expect(savedReply.getByRole('heading', { name: 'Recommendations' })).toBeVisible();
+  await expect(savedReply.locator('ol > li strong')).toHaveText('Boost driver acceptance rate');
+  await expect(savedReply.locator('ol > li > ul em')).toHaveText('Finding:');
+  await expect(savedReply.locator('code')).toHaveText('accepted_requests');
+  await expect(savedReply.getByRole('cell', { name: '33.3%' })).toBeVisible();
   await page.getByRole('button', { name: 'New query thread' }).click();
   await expect(history.getByRole('button', { name: newThread.title })).toHaveAttribute('aria-current', 'true');
   await expect(page.getByRole('heading', { name: 'Ask your first question' })).toBeVisible();

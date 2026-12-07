@@ -122,6 +122,7 @@ export function BklitShare({ data, x, metric, donut }: { data: ChartRow[]; x: st
 
 export function BklitFunnel({ data, x, metric }: { data: ChartRow[]; x: string; metric: string }) {
   return <FunnelChart
+    className="bklit-notebook-funnel"
     orientation="vertical" layers={3} style={{ width: '100%', height: '100%' }}
     data={data.map((row, i) => ({
       label: String(row[x] ?? 'Missing'), value: numberValue(row[metric]) ?? 0, color: seriesColor(i),

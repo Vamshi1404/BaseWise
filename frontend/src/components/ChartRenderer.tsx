@@ -4,6 +4,7 @@ import {
 } from 'recharts';
 import type { ChartSpec } from '../types';
 import { QueryResultTable } from './QueryResultTable';
+import { ReplyMarkdown } from './ReplyMarkdown';
 import { ChartTooltip } from './charts/ChartTooltip';
 import { ScatterViz } from './charts/ScatterChart';
 import { FunnelViz } from './charts/FunnelChart';
@@ -153,7 +154,7 @@ export function ChartRenderer({ spec }: { spec?: ChartSpec | null }) {
 
   return <section className="chart-panel" aria-label={title || `${type} chart`}>
     {title && <h4>{title}</h4>}
-    {spec.summary && <p>{spec.summary}</p>}
+    {spec.summary && <div className="chart-summary"><ReplyMarkdown>{spec.summary}</ReplyMarkdown></div>}
     {plot ? <div className="chart-plot" data-chart-type={type} data-chart-engine={engine}>{plot}</div> : table}
   </section>;
 }

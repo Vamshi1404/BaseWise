@@ -634,7 +634,7 @@ function SegmentLabel({
     </span>
   );
   const labelEl = showLabels && (
-    <span className="whitespace-nowrap font-medium text-muted-foreground text-xs">
+    <span className="funnel-stage-label whitespace-nowrap font-medium text-muted-foreground text-xs">
       {stage.label}
     </span>
   );
@@ -675,7 +675,7 @@ function SegmentLabel({
             <div className="flex flex-1 items-center justify-center">
               {pctEl}
             </div>
-            <div className="flex w-[16%] items-center justify-start pl-2">
+            <div className="funnel-stage-label-lane flex w-[16%] items-center justify-start pl-2">
               {labelEl}
             </div>
           </>

@@ -1,11 +1,11 @@
 import { useId, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { Message, StoredQueryResult } from '../types';
+import { useChartFit } from '../hooks/useChartFit';
 import { ConfidenceBadge } from './ConfidenceBadge';
 import { QueryResultTable } from './QueryResultTable';
 import { ChartRenderer } from './ChartRenderer';
-
-const sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' });
+import { ReplyMarkdown } from './ReplyMarkdown';
 
 interface MessageItemProps {
   message: Message;
@@ -29,11 +29,11 @@ export function MessageItem({ message, accountEmail, resultPayload, streaming }:
   );
   const showOutput = chart || showResults;
   const showDetails = message.content || message.sql_generated || message.reasoning || resultPayload?.rows_unavailable || resultPayload?.rows_truncated;
+  const split = !!(showDetails && showOutput);
+  const { bodyRef, outputRef, fullWidth } = useChartFit(split && !!chart);
   const content = message.content.trim();
   const error = resultPayload?.status === 'error' ? resultPayload.error || 'The query did not complete.' : undefined;
   const structured = !!(showOutput || message.sql_generated);
-  const takeaway = structured ? sentences.segment(content)[Symbol.iterator]().next().value?.segment.trim() : undefined;
-  const explanation = takeaway ? content.slice(takeaway.length).trim() : content;
   const executionMs = resultPayload?.status === 'success' ? resultPayload.execution_ms : undefined;
 
   async function copySql() {
@@ -57,13 +57,13 @@ export function MessageItem({ message, accountEmail, resultPayload, streaming }:
 
   return (
     <article className={structured ? 'notebook-result' : 'notebook-result notebook-reply'} aria-label={chartTitle || 'Response'}>
-      <div className={showDetails && showOutput ? 'notebook-result-body notebook-result-columns' : 'notebook-result-body'}>
+      <div ref={bodyRef} className={split ? 'notebook-result-body notebook-result-columns' : 'notebook-result-body'} data-wide-charts={fullWidth || undefined}>
         {showDetails && (
           <div className="notebook-result-details">
             {content && content !== error && (
               <div className="message-answer">
-                {takeaway && <p className="answer-lead">{takeaway}</p>}
-                {explanation && <p>{explanation}{streaming && <span className="typing-caret" aria-hidden="true" />}</p>}
+                <ReplyMarkdown takeaway={structured}>{message.content}</ReplyMarkdown>
+                {streaming && <span className="typing-caret" aria-hidden="true" />}
               </div>
             )}
             {error && <p className="form-error" role="alert">{error}</p>}
@@ -84,7 +84,7 @@ export function MessageItem({ message, accountEmail, resultPayload, streaming }:
           </div>
         )}
         {showOutput && (
-          <div className="notebook-result-output">
+          <div ref={outputRef} className="notebook-result-output">
             {charts.map((spec, index) => (spec.type !== 'table' || index > 0 || !showResults) && (
               <ChartRenderer key={index} spec={spec.summary?.trim() === content ? { ...spec, summary: undefined } : spec} />
             ))}
@@ -112,7 +112,11 @@ export function MessageItem({ message, accountEmail, resultPayload, streaming }:
               <ConfidenceBadge score={message.confidence_score} label={message.confidence_label} />
             </div>
           </div>
-          {message.reasoning && <p className="query-explanation" id={reasonId} hidden={!showReason}>{message.reasoning}</p>}
+          {message.reasoning && (
+            <div className="query-explanation" id={reasonId} hidden={!showReason}>
+              {showReason && <ReplyMarkdown>{message.reasoning}</ReplyMarkdown>}
+            </div>
+          )}
         </footer>
       )}
     </article>
