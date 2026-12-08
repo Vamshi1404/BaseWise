@@ -55,13 +55,31 @@ async def test_analysis_does_not_summarize_invalid_or_empty_results(monkeypatch,
 
     result = await analysis_engine.execute_analysis("Analyze shipping times", {"tables": []}, "unused")
 
-    complete.assert_awaited_once()
     if stdout.startswith("{"):
+        complete.assert_awaited_once()
         assert result["status"] == "success"
         assert result["chart_data"]["summary"] == "No data matched the analysis request."
     else:
+        assert complete.await_count == 2
         assert result["status"] == "error"
         assert "invalid result" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_analysis_recovers_after_invalid_chart_output(monkeypatch):
+    complete = AsyncMock(side_effect=["print('invalid')", "print('corrected')", "The result was 25 minutes."])
+    chart = {"type": "table", "data": [{"minutes": 25}]}
+    run = Mock(side_effect=[sandbox_output("invalid"), sandbox_output(json.dumps(chart))])
+    monkeypatch.setattr(analysis_engine.llm_client, "complete", complete)
+    monkeypatch.setattr(analysis_engine, "run_in_sandbox", run)
+
+    result = await analysis_engine.execute_analysis("Analyze shipping times", {"tables": []}, "unused")
+
+    retry_context = json.loads(complete.await_args_list[1].args[0][1]["content"])
+    assert "invalid result" in retry_context["execution_error"]
+    assert result["status"] == "success"
+    assert result["chart_data"]["data"] == chart["data"]
+    assert run.call_count == 2
 
 
 def test_older_message_clients_default_to_simple_explanations():
@@ -94,8 +112,7 @@ async def test_sql_summary_receives_chart_groups_and_requests_business_interpret
         instructions = messages[0]["content"]
         assert "business" in instructions
         assert "causation" in instructions
-        _, chart = messages[1]["content"].split("<CHART>\n", 1)
-        evidence = json.loads(chart.split("\n</CHART>", 1)[0])
+        evidence = json.loads(messages[1]["content"])["chart"]
         assert evidence["records"] == [{"state": "Requested", "count": 20}, {"state": "Completed", "count": 5}]
         assert evidence["omitted"] == 0
         yield "Five of the 20 requests were completed."

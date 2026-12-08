@@ -59,6 +59,7 @@ test.beforeEach(async ({ page }) => {
     if (path === '/conversations/query/messages' && request.method() === 'POST') {
       const { content } = request.postDataJSON();
       const report = content === 'Review carrier performance and delivery reliability';
+      const noMatches = content === 'Find the unknown carrier';
       if (content === 'Fail this request') {
         return route.fulfill({
           contentType: 'text/event-stream',
@@ -73,7 +74,7 @@ test.beforeEach(async ({ page }) => {
         message: {
           id: analysis ? 'analysis-answer' : 'sql-answer', role: 'assistant',
           conversation_id: queryThread.id, created_at: date,
-          content: report
+          content: noMatches ? 'No records matched this query.' : report
             ? 'Lake Freight shipped nearly twice as many orders as Harbor Logistics, but its on-time rate was lower.\n\nLake completed 96 of 120 shipments on time (80%). Harbor completed 51 of 60 on time (85%). Lake accounted for 24 of the 33 late shipments, making it the clearest place to investigate delays.\n\nStart by breaking down Lake’s late shipments by route and time of day. The carrier figures alone cannot establish the cause.'
             : analysis ? 'Delivery times increased with distance.' : 'Two carriers shipped orders. Lake Freight handled half the shipments.',
           sql_generated: analysis ? null : 'SELECT carrier FROM shipments',
@@ -90,10 +91,10 @@ test.beforeEach(async ({ page }) => {
               additional_charts: [{ type: 'bar', title: 'Deliveries by carrier', data: [{ carrier: 'Lake Freight', deliveries: 2 }], x_key: 'carrier', y_keys: ['deliveries'] }],
             } : null,
         },
-        results: report
+        results: noMatches ? [] : report
           ? [{ carrier: 'Lake Freight', shipments: 120, on_time: 96 }, { carrier: 'Harbor Logistics', shipments: 60, on_time: 51 }]
           : analysis ? null : [{ carrier: 'Lake Freight' }, { carrier: 'Harbor Logistics' }],
-        row_count: 2,
+        row_count: noMatches ? 0 : 2,
         operation_type: 'read',
       };
       const { message, ...savedResult } = result;
@@ -112,6 +113,67 @@ async function openNotebook(page: import('@playwright/test').Page) {
   await page.getByRole('button', { name: /^Freight Ops\b/ }).click();
   await expect(page.getByRole('heading', { name: 'Query notebook' })).toBeVisible();
 }
+
+test('tests a saved connection without opening or unlinking it', async ({ page }) => {
+  await page.route('**/api/v1/databases/freight/test', route => route.fulfill({
+    json: { status: 'success', message: 'Connection successful' },
+  }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Test connection to Freight Ops' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Connection successful' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Databases' })).toBeVisible();
+});
+
+test('shows the failure instead of a success summary for an old failed query', async ({ page }) => {
+  await page.route('**/api/v1/conversations/query/messages*', route => route.fulfill({ json: [{
+    id: 'failed-sql', role: 'assistant', conversation_id: queryThread.id, created_at: date,
+    content: 'I ran the query, but there are no result rows to summarize.',
+    sql_generated: "INSERT INTO users (name) VALUES ('tester')",
+    confidence_score: .64, result: { status: 'error', error: 'A value is required for column "email".' },
+  }] }));
+  await openNotebook(page);
+  await expect(page.getByRole('alert').filter({ hasText: 'A value is required for column "email".' })).toBeVisible();
+  await expect(page.getByText('I ran the query', { exact: false })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show SQL' }).click();
+  await expect(page.getByLabel('SQL statement')).toContainText('INSERT INTO users');
+});
+
+test('shows one empty result and retains the SQL after reload', async ({ page }) => {
+  await openNotebook(page);
+  await page.getByRole('textbox', { name: 'Ask your database a question' }).fill('Find the unknown carrier');
+  await page.getByRole('button', { name: 'Run query' }).click();
+  const answer = page.getByText('No records matched this query.', { exact: true });
+  await expect(answer).toBeVisible();
+  await expect(page.getByText('Query executed cleanly but returned 0 rows.')).toHaveCount(0);
+  await page.reload();
+  await expect(answer).toBeVisible();
+  await expect(page.getByText('Query executed cleanly but returned 0 rows.')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show SQL' }).click();
+  await expect(page.getByLabel('SQL statement')).toContainText('SELECT carrier FROM shipments');
+});
+
+test('uses the plain-English composer for a database change', async ({ page }) => {
+  const prompt = 'Update the carrier from Harbor Logistics to Lake Freight';
+  const sql = "UPDATE shipments SET carrier = 'Lake Freight' WHERE carrier = 'Harbor Logistics'";
+  await page.route('**/api/v1/conversations/query/messages', route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    expect(route.request().postDataJSON()).toEqual({ content: prompt, explanation_style: 'simple' });
+    const result = {
+      status: 'success', operation_type: 'write', rows_affected: 1, execution_ms: 14,
+      message: { id: 'write-result', role: 'assistant', conversation_id: queryThread.id, created_at: date,
+        content: 'Updated the carrier for one shipment.', sql_generated: sql },
+    };
+    return route.fulfill({ contentType: 'text/event-stream', body: `event: result\ndata: ${JSON.stringify(result)}\n\n` });
+  });
+  await openNotebook(page);
+  await expect(page.getByRole('button', { name: 'SQL', exact: true })).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Ask your database a question' }).fill(prompt);
+  await page.getByRole('button', { name: 'Run query' }).click();
+  await expect(page.getByText('Updated the carrier for one shipment.')).toBeVisible();
+  await expect(page.getByText('1 row(s) affected')).toBeVisible();
+  await page.getByRole('button', { name: 'Show SQL' }).click();
+  await expect(page.getByLabel('SQL statement')).toContainText(sql);
+});
 
 test('sends SQL and chart requests through one thread with per-request explanation detail', async ({ page }) => {
   await openNotebook(page);

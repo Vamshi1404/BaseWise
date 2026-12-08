@@ -12,6 +12,7 @@ pipeline. The gate can never grant confidence; it can only decline to skip.
 import logging
 
 from sqlglot import exp, parse_one
+from app.core.sql_runtime import parser_dialect
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,7 @@ def validate_sql_against_schema(sql: str, schema: dict) -> tuple[bool, str]:
         return False, "empty SQL"
 
     try:
-        tree = parse_one(text, read=schema.get("dialect", "postgres"))
+        tree = parse_one(text, read=parser_dialect(schema.get("dialect", "postgres")))
     except Exception as exc:
         logger.info(f"[sql_validator] parse error: {exc}")
         return False, f"syntax error: {exc}"

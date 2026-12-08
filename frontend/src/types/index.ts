@@ -82,6 +82,7 @@ export interface StoredQueryResult {
   error?: string | null;
   rows_truncated?: boolean;
   rows_unavailable?: boolean;
+  statement_results?: { statement: number; rows: number; affected: number }[] | null;
 }
 
 export interface QueryResultPayload extends StoredQueryResult {

@@ -1,0 +1,26 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: basewise_test
+      POSTGRES_PASSWORD: basewise_test_password
+      POSTGRES_DB: basewise_test
+    ports:
+      - "127.0.0.1:55432:5432"
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: basewise_root_test_password
+      MYSQL_USER: basewise_test
+      MYSQL_PASSWORD: basewise_test_password
+      MYSQL_DATABASE: basewise_test
+    ports:
+      - "127.0.0.1:53306:3306"
+  oracle:
+    image: gvenzl/oracle-free:23-slim-faststart
+    environment:
+      ORACLE_PASSWORD: BaseWiseTestAdmin12
+      APP_USER: basewise_test
+      APP_USER_PASSWORD: BaseWiseTestUser12
+    ports:
+      - "127.0.0.1:51521:1521"

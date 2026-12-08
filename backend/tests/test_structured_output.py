@@ -5,6 +5,7 @@ braces/quotes inside string data) and parse_llm_json's single corrective
 follow-up call (success, wrong shape, repair failure, still-malformed).
 """
 import asyncio
+import json
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -141,11 +142,9 @@ class TestParseLlmJson:
 
         mock = _run(scenario())
         messages = mock.await_args.args[0]
-        user_content = messages[1]["content"]
-        assert "<PREVIOUS_OUTPUT>" in user_content
-        assert '{"a": 1,' in user_content
-        assert "Parser error:" in user_content
-        assert "Expecting" in user_content
+        payload = json.loads(messages[1]["content"])
+        assert payload["previous_output"] == '{"a": 1,'
+        assert "Expecting" in payload["parser_error"]
 
     def test_wrong_shape_triggers_repair(self):
         async def scenario():

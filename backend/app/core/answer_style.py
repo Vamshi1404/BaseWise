@@ -1,5 +1,6 @@
 import json
 from typing import Literal
+from app.core.prompt_context import redact_evidence
 
 ExplanationStyle = Literal["simple", "detailed"]
 
@@ -41,6 +42,7 @@ def bounded_evidence(records: list, limit: int) -> dict:
     included = []
     remaining = limit
     for record in records:
+        record = redact_evidence(record)
         cost = len(json.dumps(record, ensure_ascii=False, default=str)) + 2
         if cost <= remaining:
             included.append(record)

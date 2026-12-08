@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+from datetime import datetime, timezone
 from contextlib import aclosing, suppress
 from typing import Annotated
 from uuid import UUID
@@ -8,16 +9,18 @@ from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import func, select, tuple_, update
 
 from app.database import get_db
+from app.config import settings
 from app.models.models import User, LinkedDatabase, Conversation, Message, QueryRun, SchemaCache
 from app.api.auth import get_current_user
-from app.api.databases import _get_linked_db
+from app.api.databases import _get_linked_db, _refresh_schema
 from app.core.security import decrypt_credentials, encrypt_credentials
-from app.core.agent_loop import run_nl_to_sql
+from app.core.agent_loop import execute_raw_sql, run_nl_to_sql
 from app.core.analysis_engine import execute_analysis
 from app.core.query_router import needs_analysis
+from app.core.schema_extractor import SCHEMA_FORMAT_VERSION
 from app.schemas.conversation import (
     CreateConversationRequest, ConversationResponse,
     SendMessageRequest, MessageResponse
@@ -155,6 +158,14 @@ async def send_message(
     if not schema_cache:
         raise HTTPException(status_code=400, detail="Schema not loaded. Refresh schema first.")
 
+    schema = schema_cache.schema_json
+    expires_at = getattr(schema_cache, "expires_at", None)
+    if not body.sql_statements and expires_at and (
+        expires_at <= datetime.now(timezone.utc) or schema.get("format_version") != SCHEMA_FORMAT_VERSION
+    ):
+        refreshed = await _refresh_schema(linked_db, db)
+        schema = {"dialect": refreshed.dialect, "tables": refreshed.tables}
+
     # Load bounded conversation history (NL only — no row data per project.md 3.3)
     history_result = await db.execute(
         select(Message)
@@ -187,10 +198,13 @@ async def send_message(
 
         async def run_pipeline():
             try:
-                if needs_analysis(body.content, previous_question):
+                if body.sql_statements:
+                    await emit("status", {"message": "Executing SQL..."})
+                    result = await execute_raw_sql(body.sql_statements, connection_url, body.autocommit)
+                elif settings.linked_database_sql_runtime == "sandbox" and needs_analysis(body.content, previous_question):
                     result = await execute_analysis(
                         prompt=body.content,
-                        schema=schema_cache.schema_json,
+                        schema=schema,
                         db_connection_url=connection_url,
                         conversation_history=history,
                         explanation_style=body.explanation_style,
@@ -203,7 +217,7 @@ async def send_message(
                 else:
                     result = await run_nl_to_sql(
                         question=body.content,
-                        schema=schema_cache.schema_json,
+                        schema=schema,
                         db_connection_url=connection_url,
                         conversation_history=history,
                         explanation_style=body.explanation_style,
@@ -252,6 +266,12 @@ async def send_message(
 
         # Save query run audit log (always, including writes/DDL — project.md 3.2)
         if result.get("sql"):
+            if result.get("operation_type") == "ddl":
+                await db.execute(
+                    update(SchemaCache)
+                    .where(SchemaCache.linked_database_id == conv.linked_database_id)
+                    .values(expires_at=datetime.now(timezone.utc))
+                )
             run = QueryRun(
                 message_id=assistant_msg.id,
                 sql_text=result["sql"],
@@ -285,6 +305,7 @@ async def send_message(
             "route_reason": result.get("route_reason"),
             "pass2_skipped": result.get("pass2_skipped"),
             "confidence_trace": result.get("confidence_trace"),
+            "statement_results": result.get("statement_results"),
         })
 
         yield "event: done\ndata: [DONE]\n\n"
@@ -314,7 +335,7 @@ def _stored_output(result: dict) -> dict | None:
     if not result.get("sql") and not chart:
         return None
     snapshot = {key: result[key] for key in (
-        "row_count", "rows_affected", "operation_type", "execution_ms", "status"
+        "row_count", "rows_affected", "operation_type", "execution_ms", "status", "statement_results", "error"
     ) if result.get(key) is not None}
     rows = result.get("results")
     if result.get("status") == "success" and isinstance(rows, list):

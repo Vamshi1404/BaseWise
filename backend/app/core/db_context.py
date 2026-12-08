@@ -8,6 +8,7 @@ the data before writing any SQL — and also produces plain-English descriptions
 tables/columns via heuristics (no extra LLM cost).
 """
 from typing import Any
+from app.core.prompt_context import is_secret_field, redact_evidence
 
 _KNOWN_COLUMN_HINTS: dict[str, str] = {
     "id": "primary identifier",
@@ -103,19 +104,28 @@ def render_db_context(
 
     for table in tables:
         lines.append(f"## TABLE {_describe_table(table)}")
+        for columns in dict.fromkeys(tuple(key["columns"]) for key in table.get("unique_keys", [])):
+            lines.append(f"  - UNIQUE ({', '.join(columns)})")
+        for check in table.get("check_constraints", []):
+            lines.append(f"  - CHECK ({check})")
 
         for col in table.get("columns", []):
+            required = " [required on INSERT]" if col.get("required_on_insert") else ""
+            if is_secret_field(col["name"]):
+                required += " [credential, never derive from existing rows]"
             if light:
                 type_str = f" ({col['type']})" if col.get("type") else ""
-                lines.append(f"  - {col['name']}{type_str}")
+                lines.append(f"  - {col['name']}{type_str}{required}")
             else:
-                lines.append(f"  - {_describe_column(col)}")
+                lines.append(f"  - {_describe_column(col)}{required}")
 
         if not light:
             stats = table.get("column_stats", {})
             if stats:
                 stat_lines = []
                 for col_name, col_stats in list(stats.items())[:12]:
+                    if is_secret_field(col_name):
+                        continue
                     parts = [f"distinct={col_stats.get('distinct')}"]
                     if col_stats.get("min") is not None:
                         parts.append(f"min={col_stats['min']}")
@@ -130,7 +140,7 @@ def render_db_context(
             if samples:
                 lines.append("  [sample rows]")
                 for sample in samples[:3]:
-                    lines.append(f"    {sample}")
+                    lines.append(f"    {redact_evidence(sample)}")
 
         lines.append("")
 

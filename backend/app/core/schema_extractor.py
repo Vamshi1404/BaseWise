@@ -12,13 +12,35 @@ import datetime
 import decimal
 import uuid
 import sqlalchemy as sa
-from sqlalchemy import inspect, text
+from sqlalchemy import inspect
+from app.core.database_connections import normalize_url
 
 # Threshold below which we compute per-column stats + samples. Above it we only
 # keep metadata (avoids slow/distinct scans over huge tables).
 STATS_ROW_LIMIT = 50_000
 SAMPLE_ROWS = 3
 MAX_STATS_COLUMNS = 20
+SCHEMA_FORMAT_VERSION = 4
+
+
+def _unique_keys(inspector, table_name: str) -> list[dict[str, Any]]:
+    keys = []
+    for reflect, unique_by_default in ((inspector.get_unique_constraints, True), (inspector.get_indexes, False)):
+        try:
+            candidates = reflect(table_name)
+        except NotImplementedError:
+            continue
+        for key in candidates:
+            columns = key.get("column_names", [])
+            if not columns or not all(columns) or not key.get("unique", unique_by_default):
+                continue
+            options = key.get("dialect_options") or {}
+            if any(name.endswith("_where") and value is not None for name, value in options.items()):
+                continue
+            reflected = {"name": key.get("name"), "columns": list(columns)}
+            if reflected not in keys:
+                keys.append(reflected)
+    return keys
 
 
 def _serialize_value(value: Any) -> Any:
@@ -70,6 +92,7 @@ def extract_schema(connection_url: str) -> dict[str, Any]:
                 "name": str,
                 "columns": [{"name", "type", "nullable", "primary_key"}],
                 "primary_keys": [str],
+                "unique_keys": [{"name": str | None, "columns": [str]}],
                 "foreign_keys": [{"column", "references_table", "references_column"}],
                 "row_count": int | None,
             }
@@ -79,22 +102,13 @@ def extract_schema(connection_url: str) -> dict[str, Any]:
     SECURITY NOTE: connection_url is decrypted transiently in-memory before this call.
     It is never logged, never stored, never passed to LLM prompts.
     """
-    # Use a synchronous engine for one-shot schema extraction
-    # (async not needed here — this is a short-lived metadata-only connection)
-    url = sa.engine.make_url(connection_url)
-
-    # Async-only drivers can't run a sync engine. Map them to a sync driver:
-    # postgresql+asyncpg -> postgresql (psycopg2), etc.
-    if url.get_backend_name() == "postgresql" and url.get_driver_name() == "asyncpg":
-        url = url.set(drivername="postgresql")
-
-    # connect_timeout is psycopg2/MySQL-specific; other dialects reject it
-    connect_args = {"connect_timeout": 10} if url.get_backend_name() in ("postgresql", "mysql") else {}
-    engine = sa.create_engine(url, connect_args=connect_args)
+    url = normalize_url(connection_url)
+    args = {"connect_timeout": 10} if url.get_backend_name() != "oracle" else {"tcp_connect_timeout": 10}
+    engine = sa.create_engine(url, connect_args=args)
 
     try:
         with engine.connect() as conn:
-            inspector = inspect(engine)
+            inspector = inspect(conn)
             dialect = engine.dialect.name
 
             tables = []
@@ -106,6 +120,13 @@ def extract_schema(connection_url: str) -> dict[str, Any]:
                         "type": str(col["type"]),
                         "nullable": col.get("nullable", True),
                         "primary_key": col.get("primary_key", False),
+                        "required_on_insert": (
+                            not col.get("nullable", True)
+                            and col.get("default") is None
+                            and not col.get("identity")
+                            and not col.get("computed")
+                            and col.get("autoincrement") is not True
+                        ),
                     })
 
                 pk_constraint = inspector.get_pk_constraint(table_name)
@@ -124,30 +145,27 @@ def extract_schema(connection_url: str) -> dict[str, Any]:
                             "references_column": ref_col,
                         })
 
-                # Approximate row count — best-effort, not exact
+                target = sa.table(table_name, *(sa.column(col["name"]) for col in columns))
+                # Row count — best-effort, not exact
                 row_count = None
                 try:
-                    result = conn.execute(
-                        text(f'SELECT COUNT(*) FROM "{table_name}"')  # noqa: S608
-                    )
+                    result = conn.execute(sa.select(sa.func.count()).select_from(target))
                     row_count = result.scalar()
-                except Exception:
-                    pass  # If count fails (permissions, views), skip gracefully
+                except sa.exc.SQLAlchemyError:
+                    conn.rollback()  # If count fails (permissions, views), skip gracefully
 
                 # --- Sample rows: the model understands real data shapes from these ---
                 sample_rows = []
                 try:
                     if row_count is not None and 0 < row_count <= STATS_ROW_LIMIT:
-                        sample_result = conn.execute(
-                            text(f'SELECT * FROM "{table_name}" LIMIT {SAMPLE_ROWS}')  # noqa: S608
-                        )
+                        sample_result = conn.execute(sa.select(target).limit(SAMPLE_ROWS))
                         cols = sample_result.keys()
                         for row in sample_result.fetchall():
                             sample_rows.append({
                                 c: _serialize_value(row[i]) for i, c in enumerate(cols)
                             })
-                except Exception:
-                    pass
+                except sa.exc.SQLAlchemyError:
+                    conn.rollback()
 
                 # --- Per-column stats: distinct count + min/max for numeric/date ---
                 column_stats: dict[str, dict[str, Any]] = {}
@@ -157,24 +175,16 @@ def extract_schema(connection_url: str) -> dict[str, Any]:
                     and len(columns) <= MAX_STATS_COLUMNS
                 ):
                     try:
-                        distinct_parts = [
-                            f'COUNT(DISTINCT "{c["name"]}") AS "d_{i}"'
-                            for i, c in enumerate(columns)
-                        ]
-                        if distinct_parts:
-                            stats_result = conn.execute(
-                                text(
-                                    f'SELECT {", ".join(distinct_parts)} '
-                                    f'FROM "{table_name}"'  # noqa: S608
-                                )
-                            )
+                        if columns:
+                            distinct = [sa.func.count(target.c[c["name"]].distinct()) for c in columns]
+                            stats_result = conn.execute(sa.select(*distinct))
                             stats_row = stats_result.fetchone()
                             for i, c in enumerate(columns):
                                 column_stats[c["name"]] = {
                                     "distinct": _serialize_value(stats_row[i]),
                                 }
-                    except Exception:
-                        pass
+                    except sa.exc.SQLAlchemyError:
+                        conn.rollback()
 
                     try:
                         stat_cols = [
@@ -184,34 +194,34 @@ def extract_schema(connection_url: str) -> dict[str, Any]:
                         ][:8]
                         if stat_cols:
                             minmax_parts = []
-                            for j, (_, cname) in enumerate(stat_cols):
-                                minmax_parts.append(f'MIN("{cname}") AS "min_{j}"')
-                                minmax_parts.append(f'MAX("{cname}") AS "max_{j}"')
-                            mm_result = conn.execute(
-                                text(
-                                    f'SELECT {", ".join(minmax_parts)} '
-                                    f'FROM "{table_name}"'  # noqa: S608
-                                )
-                            )
+                            for _, cname in stat_cols:
+                                minmax_parts.extend((sa.func.min(target.c[cname]), sa.func.max(target.c[cname])))
+                            mm_result = conn.execute(sa.select(*minmax_parts))
                             mm_row = mm_result.fetchone()
                             for j, (_, cname) in enumerate(stat_cols):
                                 if cname in column_stats:
                                     column_stats[cname]["min"] = _serialize_value(mm_row[j * 2])
                                     column_stats[cname]["max"] = _serialize_value(mm_row[j * 2 + 1])
-                    except Exception:
-                        pass
+                    except sa.exc.SQLAlchemyError:
+                        conn.rollback()
 
+                try:
+                    checks = [check['sqltext'] for check in inspector.get_check_constraints(table_name) if check.get('sqltext')]
+                except NotImplementedError:
+                    checks = []
                 tables.append({
                     "name": table_name,
                     "columns": columns,
                     "primary_keys": primary_keys,
+                    "unique_keys": _unique_keys(inspector, table_name),
+                    "check_constraints": checks,
                     "foreign_keys": foreign_keys,
                     "row_count": row_count,
                     "sample_rows": sample_rows,
                     "column_stats": column_stats,
                 })
 
-        return {"dialect": dialect, "tables": tables}
+        return {"dialect": dialect, "tables": tables, "format_version": SCHEMA_FORMAT_VERSION}
 
     finally:
         engine.dispose()

@@ -1,12 +1,14 @@
-from pydantic import BaseModel
-from typing import Optional
-from datetime import datetime
+from pydantic import BaseModel, Field, StringConstraints
+from typing import Annotated, Literal, Optional
 
 
-class LinkDatabaseRequest(BaseModel):
-    display_name: str
-    db_type: str = "postgres"       # extensible for future dialects
-    connection_url: str             # plaintext; encrypted immediately on receipt
+class ConnectionRequest(BaseModel):
+    db_type: Literal["postgres", "mysql", "oracle"] = "postgres"
+    connection_url: str = Field(min_length=1, max_length=4096)
+
+
+class LinkDatabaseRequest(ConnectionRequest):
+    display_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
 class DatabaseResponse(BaseModel):

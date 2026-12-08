@@ -4,7 +4,7 @@ import type {
   Conversation, Message, QueryResultPayload
 } from '../types';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8001/api/v1';
+const API_BASE_URL = import.meta.env.DEV ? '/api/v1' : (import.meta.env.VITE_API_BASE_URL || '/api/v1');
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -95,11 +95,30 @@ export const dbApi = {
   list: () => api.get<LinkedDatabase[]>('/databases'),
   link: (data: { display_name: string; connection_url: string; db_type?: string }) =>
     api.post<LinkedDatabase>('/databases', data),
+  check: (data: { connection_url: string; db_type: string }) =>
+    api.post<{ status: string; message: string }>('/databases/check', data),
   get: (id: string, signal?: AbortSignal) => api.get<LinkedDatabase>(`/databases/${id}`, { signal }),
   unlink: (id: string) => api.delete(`/databases/${id}`),
   test: (id: string) => api.post<{ status: string; message: string }>(`/databases/${id}/test`),
   getSchema: (id: string) => api.get<SchemaData>(`/databases/${id}/schema`),
   refreshSchema: (id: string) => api.post<SchemaData>(`/databases/${id}/schema/refresh`),
+};
+
+export interface DatabaseEndpoint {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  db_type: 'postgres' | 'mysql' | 'oracle';
+  database: string;
+}
+
+export const databaseProviders = {
+  neon: (data: { api_key: string; project?: string; organization?: string }) =>
+    api.post<{ projects?: { id: string; name: string }[]; endpoints?: DatabaseEndpoint[] }>('/database-providers/neon', data),
+  awsSetup: () => api.get<{ configured: boolean; external_id: string }>('/database-providers/aws'),
+  aws: (data: { role_arn: string; region: string }) =>
+    api.post<{ endpoints: DatabaseEndpoint[] }>('/database-providers/aws', data),
 };
 
 // --- Conversation & Messaging APIs ---
@@ -119,7 +138,7 @@ export const convApi = {
     onStatus: (statusMsg: string) => void,
     onToken: (delta: string) => void,
     onResult: (result: QueryResultPayload) => void,
-    onError: (err: string) => void
+    onError: (err: string) => void,
   ) => {
     const token = localStorage.getItem('access_token');
     const controller = new AbortController();

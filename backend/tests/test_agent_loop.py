@@ -135,7 +135,7 @@ async def _fake_stream(messages, **kwargs):
     yield "Here are your results."
 
 
-def _run_pipeline(*, complete_side_effect, sandbox_side_effect):
+def _run_pipeline(*, complete_side_effect, sandbox_side_effect, question="List all users", history=None, schema=SCHEMA):
     async def scenario():
         with patch(
             "app.core.llm_client.complete",
@@ -146,9 +146,10 @@ def _run_pipeline(*, complete_side_effect, sandbox_side_effect):
             "app.core.agent_loop.run_in_sandbox", side_effect=sandbox_side_effect
         ) as sandbox:
             result = await run_nl_to_sql(
-                question="List all users",
-                schema=SCHEMA,
+                question=question,
+                schema=schema,
                 db_connection_url="postgresql://u:p@host/db",
+                conversation_history=history,
             )
         return result, mock, sandbox
 
@@ -189,10 +190,22 @@ class TestPass1SelfHealing:
 
 
 class TestExecutionRetry:
+    def test_empty_lookup_reports_that_no_records_matched(self):
+        empty = _success_result()
+        empty.stdout = json.dumps({"rows": [], "row_count": 0})
+        result, _, sandbox = _run_pipeline(
+            complete_side_effect=[PASS1_OK, PASS2_OK], sandbox_side_effect=[empty],
+        )
+        assert result["status"] == "success"
+        assert result["summary"] == "No records matched this query."
+        assert result["results"] == [] and result["row_count"] == 0
+        sandbox.assert_called_once()
+
     def test_failed_write_is_never_automatically_replayed(self):
         result, model, sandbox = _run_pipeline(
             complete_side_effect=[PASS1_HIGH_WRITE, PASS2_WRITE],
             sandbox_side_effect=[_fail_result("Connection closed before confirmation")],
+            question="Insert a user",
         )
         assert result["status"] == "error"
         assert model.await_count == 2
@@ -222,6 +235,34 @@ class TestExecutionRetry:
         assert result["error"] == EXEC_ERROR
         assert sandbox.call_count == 1
 
+    def test_report_cannot_execute_a_generated_insert(self):
+        result, model, sandbox = _run_pipeline(
+            complete_side_effect=[PASS1_HIGH_WRITE, PASS2_WRITE],
+            sandbox_side_effect=[],
+            question="What are the revenue trends over the last six months?",
+            history=[{"role": "user", "content": "Insert a user"}],
+        )
+        assert result["status"] == "error"
+        assert "would change the database" in result["error"]
+        sandbox.assert_not_called()
+        messages = model.await_args_list[0].args[0]
+        assert "Generate a read-only query" in messages[0]["content"]
+        assert "Insert a user" not in messages[0]["content"]
+        context = json.loads(messages[1]["content"])
+        assert context["question"].startswith("What are the revenue")
+        assert "Insert a user" in context["history"]
+
+    def test_required_value_error_has_no_success_summary(self):
+        result, _, sandbox = _run_pipeline(
+            complete_side_effect=[PASS1_HIGH_WRITE, PASS2_WRITE],
+            sandbox_side_effect=[_fail_result('A value is required for column "email".')],
+            question="Insert a user named tester",
+        )
+        assert result["status"] == "error"
+        assert result["summary"] == "The database query failed."
+        assert result["error"] == 'A value is required for column "email".'
+        sandbox.assert_called_once()
+
     def test_failed_run_repair_returns_same_sql_no_rereun(self):
         # Model "repairs" by echoing the identical SQL — avoid a pointless rerun.
         same_sql = '{"sql": "SELECT * FROM users", "explanation": "unchanged"}'
@@ -231,6 +272,137 @@ class TestExecutionRetry:
         )
         assert result["status"] == "error"
         assert sandbox.call_count == 1
+
+
+    def test_read_can_recover_after_first_correction_fails(self):
+        corrected = "SELECT name FROM users WHERE active = TRUE"
+        result, model, sandbox = _run_pipeline(
+            complete_side_effect=[PASS1_OK, PASS2_OK, REPAIR_OK, json.dumps({"sql": corrected})],
+            sandbox_side_effect=[_fail_result(EXEC_ERROR), _fail_result("Another missing column"), _success_result()],
+        )
+        assert result["status"] == "success"
+        assert result["sql"] == corrected
+        assert sandbox.call_count == 3
+        repair_context = json.loads(model.await_args_list[-1].args[0][1]["content"])
+        assert repair_context["earlier_failed_sql"] == ["SELECT * FROM users"]
+
+    def test_permission_error_skips_model_repair(self):
+        failure = _fail_result("permission denied")
+        failure.stdout = json.dumps({"error_code": "42501"})
+        result, model, sandbox = _run_pipeline(
+            complete_side_effect=[PASS1_OK, PASS2_OK], sandbox_side_effect=[failure],
+        )
+        assert "database role lacks permission" in result["error"]
+        assert model.await_count == 2
+        sandbox.assert_called_once()
+
+
+class TestInsertClarifications:
+    schema = {
+        "dialect": "postgresql",
+        "tables": [{
+            "name": "users",
+            "primary_keys": ["id"],
+            "unique_keys": [{"name": "users_email_key", "columns": ["email"]}],
+            "columns": [
+                {"name": "id", "type": "UUID", "required_on_insert": False},
+                {"name": "name", "type": "TEXT", "required_on_insert": True},
+                {"name": "email", "type": "TEXT", "required_on_insert": True},
+                {"name": "password_hash", "type": "TEXT", "required_on_insert": True},
+                {"name": "score", "type": "INTEGER"},
+            ],
+        }],
+    }
+
+    def test_account_statistics_require_new_email_and_signup_before_calling_model(self):
+        result, model, sandbox = _run_pipeline(
+            complete_side_effect=[], sandbox_side_effect=[], schema=self.schema,
+            question='Add a new user named "todd" with the mean or mode of each column. Leave out primary keys.',
+        )
+        assert not result["sql"] and result["error"] is None
+        assert "unique fields (email)" in result["summary"]
+        assert "signup or provisioning" in result["summary"]
+        model.assert_not_awaited()
+        sandbox.assert_not_called()
+
+    def test_final_sql_cannot_copy_unique_email_or_password_hash(self):
+        sql = ("INSERT INTO public.users (name, email, password_hash, score) "
+               "SELECT 'todd', MAX(email), MAX(password_hash), AVG(score) FROM users")
+        result, model, sandbox = _run_pipeline(
+            complete_side_effect=[json.dumps({"sql": sql}), json.dumps({"approved_sql": sql})],
+            sandbox_side_effect=[], schema=self.schema,
+            question='Populate a new user named "todd" using the mean or mode of each column, then insert it.',
+        )
+        assert result["status"] == "success"
+        assert not result["sql"] and result["error"] is None
+        assert "unique fields (email)" in result["summary"]
+        assert "password_hash" in result["summary"]
+        for messages in (call.args[0] for call in model.await_args_list):
+            assert "UNIQUE (email)" in json.loads(messages[1]["content"])["schema"]
+            assert "Never reuse or fabricate" in messages[0]["content"]
+        sandbox.assert_not_called()
+
+    def test_model_clarification_in_review_can_veto_candidate(self):
+        result, _, sandbox = _run_pipeline(
+            complete_side_effect=[PASS1_HIGH_WRITE, '{"approved_sql":"","clarification":"Provide a new email."}'],
+            sandbox_side_effect=[], question="Insert a user",
+        )
+        assert result["status"] == "success"
+        assert result["summary"] == "Provide a new email."
+        assert result["sql"] == ""
+        sandbox.assert_not_called()
+
+    def test_delegated_follow_up_reuses_pending_insert_request(self):
+        request = "Add a new ride listed by Kaif"
+        question = "you fill detailes with some values which are valid dont ask me to do it"
+        sql = "INSERT INTO rides (owner_id) SELECT id FROM users WHERE LOWER(name) = 'kaif'"
+        rides = {"name": "rides", "columns": [{"name": f"attribute_{i}", "type": "TEXT"} for i in range(13)]
+                 + [{"name": "from_city", "type": "TEXT", "required_on_insert": True}]}
+        result, model, sandbox = _run_pipeline(
+            complete_side_effect=[json.dumps({"sql": sql}), json.dumps({"approved_sql": sql})],
+            sandbox_side_effect=[_write_success_result()], question=question,
+            schema={**SCHEMA, "tables": [*SCHEMA["tables"], rides]},
+            history=[{"role": "user", "content": request},
+                     {"role": "assistant", "content": "Please provide the owner ID and ride details."},
+                     {"role": "user", "content": question},
+                     {"role": "assistant", "content": "Which vehicle should be used?"}],
+        )
+        assert result["status"] == "success"
+        assert result["rows_affected"] == 1
+        for messages in (call.args[0] for call in model.await_args_list):
+            context = json.loads(messages[1]["content"])
+            assert request in context["question"] and question in context["question"]
+            assert "from_city (TEXT) [required on INSERT]" in context["schema"]
+            assert "Never ask for IDs you can look up" in messages[0]["content"]
+        sandbox.assert_called_once()
+
+    def test_delegation_does_not_replay_a_previous_insert(self):
+        from app.core.insert_checks import pending_insert_request
+
+        history = [{"role": "user", "content": "Add a ride for Kaif"},
+                   {"role": "assistant", "content": "Specify more details if needed.",
+                    "sql": "INSERT INTO rides (owner_id) SELECT id FROM users"}]
+        assert pending_insert_request("Fill in those values", history) is None
+
+    def test_statistics_can_supply_non_unique_attributes(self):
+        sql = "INSERT INTO users (name) SELECT MODE() WITHIN GROUP (ORDER BY name) FROM users"
+        result, _, sandbox = _run_pipeline(
+            complete_side_effect=[json.dumps({"sql": sql}), json.dumps({"approved_sql": sql})],
+            sandbox_side_effect=[_write_success_result()], question="Add a user with the mode of the name column",
+        )
+        assert result["status"] == "success"
+        assert result["rows_affected"] == 1
+        sandbox.assert_called_once()
+
+    def test_duplicate_error_names_unique_field_without_echoing_value(self):
+        failure = _fail_result("A unique constraint rejected a duplicate value.")
+        failure.stdout = json.dumps({"error_code": "23505", "error_table": "users", "error_constraint": "users_email_key"})
+        result, _, sandbox = _run_pipeline(
+            complete_side_effect=[PASS1_HIGH_WRITE, PASS2_WRITE],
+            sandbox_side_effect=[failure], question="Insert a user", schema=self.schema,
+        )
+        assert "value for email already exists" in result["error"]
+        sandbox.assert_called_once()
 
 
 class TestConversationalShortCircuit:
@@ -342,7 +514,7 @@ class TestEarlyExit:
                 side_effect=[_write_success_result()],
             ) as sandbox:
                 result = await run_nl_to_sql(
-                    question="List all users",
+                    question="Insert a user",
                     schema=SCHEMA,
                     db_connection_url="postgresql://u:p@host/db",
                 )

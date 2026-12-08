@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from typing import Optional
 
 from app.database import get_db
+from app.config import settings
 from app.models.models import User, LinkedDatabase, SchemaCache, Conversation, Message
 from app.api.auth import get_current_user
 from app.api.databases import _get_linked_db
@@ -51,6 +52,8 @@ async def execute_analysis_task(
     Execute an autonomous analysis task in the E2B sandbox and return chart data.
     Streams Server-Sent Events so the user sees each stage as it runs.
     """
+    if settings.linked_database_sql_runtime == "backend":
+        raise HTTPException(503, "Computational analysis requires a sandbox connection. Use the SQL notebook.")
     import asyncio
 
     conv = await _get_conversation(conv_id, current_user, db)

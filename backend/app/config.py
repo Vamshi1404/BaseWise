@@ -1,5 +1,5 @@
 from pydantic_settings import BaseSettings
-from typing import List, Tuple
+from typing import List, Literal, Tuple
 
 
 class Settings(BaseSettings):
@@ -38,9 +38,11 @@ class Settings(BaseSettings):
     supabase_oauth_client_id: str = ""
     supabase_oauth_client_secret: str = ""
     supabase_oauth_redirect_uri: str = "http://localhost:5173/"
+    aws_discovery_enabled: bool = False
 
     # E2B
     e2b_api_key: str
+    linked_database_sql_runtime: Literal["sandbox", "backend"] = "sandbox"
 
     # CORS
     allowed_origins: str = "http://localhost:5173"

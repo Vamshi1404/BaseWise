@@ -16,6 +16,7 @@ on chit-chat.
 """
 import logging
 import re
+from app.core.prompt_context import user_message
 from dataclasses import dataclass
 from typing import Optional
 
@@ -94,6 +95,17 @@ _COMPUTATION_REQUEST = re.compile(
     r"(?:why\s+(?:no|few|so\s+few)|lack\s+of)\s+(?:new\s+|active\s+)?users)\b",
     re.IGNORECASE,
 )
+
+
+def permits_generated_changes(question: str) -> bool:
+    """A lookup or report does not authorize changes from Ask mode."""
+    request = _VISUAL_CREATION.sub("", question, count=1)
+    request = re.sub(r"^\s*(?:(?:please|can you|could you|would you|i want you to)\s+)+", "", request, flags=re.I)
+    if re.match(r"\s*(?:what|where|which|when|why|who|how|show|list|find|compare|describe|explain|report)\b", request, re.I):
+        return False
+    return bool(_question_words(request) & (_DESTRUCTIVE_WORDS | {
+        "grant", "revoke", "vacuum", "reindex", "execute", "call", "refresh", "upsert",
+    }))
 
 
 def needs_analysis(question: str, previous_question: str = "") -> bool:
@@ -311,13 +323,7 @@ async def _escalate(question: str, history_text: str = "") -> Optional[tuple[str
                 "joins, aggregations, time ranges, or ambiguity."
             ),
         },
-        {
-            "role": "user",
-            "content": (
-                f"Message: {question}\n"
-                + (f"Conversation: {history_text}" if history_text else "")
-            ),
-        },
+        user_message(question=question, history=history_text),
     ]
     raw = await llm_client.complete(messages, temperature=0.0, max_tokens=256)
     parsed, _ = await structured_output.parse_llm_json(

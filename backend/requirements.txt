@@ -11,6 +11,9 @@ passlib[bcrypt]==1.7.4
 bcrypt==4.0.1
 # psycopg2-binary: sync driver for the SchemaExtractor (asyncpg can't run a sync engine)
 psycopg2-binary==2.9.10
+PyMySQL[rsa]>=1.1,<2
+oracledb>=3,<5
+boto3>=1.35,<2
 httpx==0.28.1
 # Official Gemini SDK (google-genai) — Interactions API works with new "AQ." API keys
 # (Google's raw OpenAI-compatible REST endpoint 404s against them).

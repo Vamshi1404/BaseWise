@@ -1,5 +1,5 @@
-from pydantic import BaseModel
-from typing import Optional, Any, Literal
+from pydantic import BaseModel, Field, StringConstraints
+from typing import Optional, Any, Literal, Annotated
 from app.core.answer_style import ExplanationStyle
 
 
@@ -19,6 +19,8 @@ class ConversationResponse(BaseModel):
 class SendMessageRequest(BaseModel):
     content: str
     explanation_style: ExplanationStyle = "simple"
+    sql_statements: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50_000)]] = Field(default_factory=list, max_length=20)
+    autocommit: bool = False
 
 
 class MessageResponse(BaseModel):

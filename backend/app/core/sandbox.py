@@ -16,9 +16,9 @@ SECURITY:
 import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
-import sqlalchemy as sa
 from e2b_code_interpreter import Sandbox
 from app.config import settings
+from app.core.database_connections import normalize_url
 
 
 @dataclass
@@ -43,24 +43,14 @@ def _flatten_logs(raw) -> str:
 
 def _normalize_connection_url(url_str: str) -> str:
     """
-    Sandboxes only have sync drivers installed (psycopg2/pymysql).
+    Sandboxes use synchronous PostgreSQL, MySQL and Oracle drivers.
     Map async-only drivers to a sync equivalent before the code runs
     (mirrors schema_extractor's normalization for the metadata connection).
 
     NOTE: str(URL) masks the password as `***` — must use
     render_as_string(hide_password=False) or the sandbox would auth with "***".
     """
-    try:
-        url = sa.engine.make_url(url_str)
-        backend = url.get_backend_name()
-        driver = url.get_driver_name()
-        if backend == "postgresql" and driver != "psycopg2":
-            url = url.set(drivername="postgresql")
-        elif backend == "mysql" and driver not in ("pymysql", "mysqldb"):
-            url = url.set(drivername="pymysql")
-        return url.render_as_string(hide_password=False)
-    except Exception:
-        return url_str
+    return normalize_url(url_str).render_as_string(hide_password=False)
 
 
 def run_in_sandbox(
@@ -85,16 +75,14 @@ def run_in_sandbox(
         with Sandbox(api_key=settings.e2b_api_key, timeout=timeout_seconds) as sandbox:
             sandbox_id = getattr(sandbox, "sandbox_id", "unknown")
 
-            # Generated analysis may use either PostgreSQL driver; install both.
-            # The sandbox is DATA COMPUTATION only — no matplotlib, so analysis code can never
-            # produce chart images (the frontend renders charts from the returned JSON spec).
-            sandbox.commands.run(
-                "pip install psycopg2-binary 'psycopg[binary]' sqlalchemy pandas pymysql -q"
-            )
-
-            # Inject connection URL as env var — never as a string literal in code.
-            # Normalize async-only drivers (asyncpg/aiomysql) to the sync driver the
-            # sandbox actually has installed.
+            dialect = normalize_url(db_connection_url).get_backend_name()
+            drivers = {
+                "postgresql": "psycopg2-binary 'psycopg[binary]'",
+                "mysql": "'pymysql[rsa]'",
+                "oracle": "oracledb",
+            }
+            # Keep the driver selection server-controlled.
+            sandbox.commands.run(f"pip install sqlalchemy pandas {drivers[dialect]} -q")
             env_db_url = _normalize_connection_url(db_connection_url)
             execution = sandbox.run_code(code, envs={"DB_URL": env_db_url})
 

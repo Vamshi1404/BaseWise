@@ -1,3 +1,5 @@
+from fastapi import HTTPException
+from sqlalchemy.exc import OperationalError, TimeoutError as PoolTimeout
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import DeclarativeBase
 from app.config import settings
@@ -27,6 +29,11 @@ async def get_db() -> AsyncSession:
         try:
             yield session
             await session.commit()
+        except (OSError, OperationalError, PoolTimeout):
+            await session.rollback()
+            raise HTTPException(
+                503, "BaseWise cannot reach its account database. Check the backend's network access and try again.",
+            ) from None
         except Exception:
             await session.rollback()
             raise

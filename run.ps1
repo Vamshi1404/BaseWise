@@ -10,6 +10,7 @@ $venvPython = Join-Path $backend '.venv\Scripts\python.exe'
 $vite = Join-Path $frontend 'node_modules\vite\bin\vite.js'
 $backendUrl = 'http://localhost:8001/health'
 $frontendUrl = 'http://localhost:5173/'
+$readyUrl = 'http://localhost:5173/api/ready'
 
 function Invoke-SetupCommand {
     param([string]$Command, [string[]]$Arguments)
@@ -21,14 +22,14 @@ function Invoke-SetupCommand {
 }
 
 function Wait-ForServer {
-    param([string]$Name, [string]$Url, [System.Diagnostics.Process]$Process)
+    param([string]$Name, [string]$Url, [System.Diagnostics.Process]$Process, [int]$TimeoutSeconds = 2)
 
     # Match the servers' IPv4 bind address and bypass Windows proxy settings.
     $probeUrl = ([uri]$Url).AbsoluteUri.Replace('://localhost:', '://127.0.0.1:')
     $handler = [System.Net.Http.HttpClientHandler]::new()
     $handler.UseProxy = $false
     $client = [System.Net.Http.HttpClient]::new($handler)
-    $client.Timeout = [TimeSpan]::FromSeconds(2)
+    $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
     $deadline = (Get-Date).AddSeconds(30)
     $lastError = 'No HTTP response'
 
@@ -118,6 +119,7 @@ try {
 
     Wait-ForServer 'Backend' $backendUrl $api
     Wait-ForServer 'Frontend' $frontendUrl $web
+    Wait-ForServer 'Account database through the frontend' $readyUrl $web 8
     Write-Host "Frontend  $frontendUrl"
     Write-Host "Backend   http://localhost:8001/docs"
     Write-Host "Logs      $logDirectory"

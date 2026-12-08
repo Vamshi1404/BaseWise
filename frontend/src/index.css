@@ -174,13 +174,16 @@ input::placeholder { color: var(--muted); }
 .database-list { display: grid; gap: 6px; margin-top: 10px; }
 .database-row { display: flex; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
 .database-row-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 12px; text-align: left; }
-.database-row-main:hover, .database-row-remove:hover { background: var(--panel); }
+.database-row-main:hover, .database-row-remove:hover, .database-row-test:hover { background: var(--panel); }
 .database-row-icon { color: var(--olive); }
 .database-row-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .database-row-name strong, .database-row-name small { display: block; }
 .database-row-name small, .database-row-type { color: var(--muted); font-size: .8125rem; }
 .database-row-type { text-transform: capitalize; }
 .database-row-remove { display: grid; width: 44px; flex: none; place-items: center; border-left: 1px solid var(--line); color: var(--danger); }
+.database-row-test { display: grid; width: 44px; flex: none; place-items: center; border-left: 1px solid var(--line); color: var(--olive); }
+.database-test-status { padding: 6px 12px; color: var(--muted); font-size: .875rem; }
+.database-test-status[data-connection-status="failed"] { color: var(--danger); }
 .empty-databases, .database-list-state { padding: 24px 0; color: var(--muted); font-size: .875rem; }
 .empty-databases h3 { margin-top: 8px; color: var(--ink); font-weight: 650; }
 .empty-databases .secondary-button { margin-top: 12px; }
@@ -393,6 +396,46 @@ input::placeholder { color: var(--muted); }
 .connection-form label { display: grid; gap: 4px; font-size: .875rem; font-weight: 650; }
 .connection-hint { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: .75rem; }
 .connection-form .connection-manual { justify-self: end; }
+.database-connector { width: min(740px, calc(100% - 24px)); padding: 0; }
+.connector-header { position: relative; padding: 24px 26px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.connector-header .connection-description { margin-bottom: 0; max-width: 36rem; }
+.connector-body { padding: 22px 26px 26px; }
+.connector-sections { display: grid; gap: 22px; }
+.connector-sections h3 { margin: 0 0 9px; font-size: .875rem; font-weight: 700; }
+.provider-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.database-connector .provider-option { min-height: 78px; padding: 12px; box-shadow: 0 1px 2px #22211914; }
+.provider-option > svg:last-child { color: var(--muted); flex: none; }
+.provider-icon[data-engine="postgres"] { color: #345a82; background: #e4edf6; }
+.provider-icon[data-engine="mysql"] { color: #775225; background: #f5eadc; }
+.provider-icon[data-engine="oracle"] { color: #963e37; background: #f7e7e2; }
+.database-connector .supabase-icon { color: #276744; background: #dcf0e2; }
+.connection-fields { display: grid; min-width: 0; gap: 12px; }
+.connection-methods { display: flex; flex-wrap: wrap; gap: 4px; }
+.connection-methods button { padding: 5px 10px; border: 1px solid var(--line); border-radius: 4px; color: var(--ink); font-size: .8rem; background: var(--paper); }
+.connection-methods [aria-pressed="true"] { background: var(--olive); color: white; border-color: var(--olive); }
+.connection-field-pair, .connection-endpoint-fields { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.connection-endpoint-fields { grid-template-columns: minmax(0, 1fr) minmax(72px, .27fr); }
+.connection-form .connection-checkbox { display: flex; align-items: center; gap: 7px; font-size: .8rem; }
+.connection-checkbox input { width: auto; accent-color: var(--olive); }
+.connection-form-footer, .connection-form-footer > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.connection-form-footer { justify-content: space-between; border-top: 1px solid var(--line); padding-top: 12px; }
+.connection-check { display: flex; align-items: center; gap: 7px; font-size: .875rem; }
+.connection-reset-provider { align-self: end; justify-self: start; }
+.connection-discover { justify-self: start; }
+.connection-endpoint-list { display: grid; gap: 6px; max-height: 15rem; overflow: auto; }
+.connection-endpoint-list button { justify-content: space-between; overflow-wrap: anywhere; }
+.statement-results { padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; font-size: .875rem; }
+.statement-results ol { list-style: decimal inside; margin-block: 6px; }
+@media (max-width: 600px) {
+  .database-connector .provider-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .database-connector .provider-option { min-height: 68px; gap: 7px; }
+  .database-connector .provider-option > svg:last-child { display: none; }
+  .database-connector .provider-grid > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .connector-header, .connector-body { padding-inline: 14px; }
+}
+@media (max-width: 380px) {
+  .database-connector .provider-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .notebook-result:not(.notebook-reply), .database-row, .auth-form-wrap, .connection-dialog, .result-table, .result-status { border: 2px solid #000; }
 .settings-fields { margin-top: 18px; }
 .typing-caret { display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: text-bottom; background: var(--olive); }

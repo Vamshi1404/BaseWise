@@ -43,7 +43,7 @@ def _get_gemini_client() -> genai.Client:
 
 def _split_gemini_messages(messages: list[dict]) -> tuple[str, list[types.Content]]:
     """Convert OpenAI-style messages to (system_instruction, gemini content list)."""
-    system = "".join(m.get("content", "") for m in messages if m.get("role") == "system")
+    system = "\n\n".join(m.get("content", "") for m in messages if m.get("role") == "system")
     chat = [
         types.Content(
             role="user" if m.get("role") == "user" else "model",
@@ -97,33 +97,10 @@ def _gemini_stream_sync(
     )
 
 
-def _mask_headers(headers: dict) -> dict:
-    masked = dict(headers)
-    auth = masked.get("Authorization", "")
-    if auth.startswith("Bearer ") and len(auth) > 16:
-        token = auth[len("Bearer "):]
-        masked["Authorization"] = f"Bearer {token[:6]}...{token[-4:]}"
-    return masked
-
-
-def _log_request(method: str, url: str, headers: dict, body: dict) -> None:
-    payload = json.dumps(body)
-    print(
-        f"[llm] {method} {url}\n"
-        f"  headers={_mask_headers(headers)}\n"
-        f"  payload {len(payload)} chars ~{len(payload) // 4} tok\n"
-        f"  body={payload}",
-        flush=True,
-    )
-
-
 def _log_payload(model_slug: str, messages: list[dict]) -> None:
-    """Log the size of a Gemini SDK call payload (no REST body to inspect)."""
-    text = json.dumps(messages, ensure_ascii=False)
-    print(
-        f"[llm] gemini {model_slug} | payload {len(text)} chars ~{len(text) // 4} tok",
-        flush=True,
-    )
+    """Log model and character count without recording prompts, rows or headers."""
+    logger.info("LLM request for %s (%s message chars)", model_slug,
+                sum(len(message.get("content", "")) for message in messages))
 
 
 def _headers_for(model_slug: str) -> dict:
@@ -137,15 +114,6 @@ def _headers_for(model_slug: str) -> dict:
 def _chat_completions_url(model_slug: str) -> str:
     base_url, _ = settings.endpoint_for(model_slug)
     return f"{base_url.rstrip('/')}/chat/completions"
-
-
-def _body_snippet(response: httpx.Response, limit: int = 300) -> str:
-    try:
-        body = response.text
-    except Exception:
-        body = ""
-    body = body.strip().replace("\n", " ")
-    return (body[:limit] + "…") if len(body) > limit else body
 
 
 def _is_rate_limit(exc: Exception) -> bool:
@@ -210,19 +178,19 @@ async def _rest_complete_with_retry(
     }
     max_attempts = 2
     for attempt in range(1, max_attempts + 1):
-        _log_request("POST", url, headers, payload)
+        _log_payload(model_slug, messages)
         response = await client.post(url, headers=headers, json=payload)
         if response.status_code == 429:
             if attempt < max_attempts:
                 delay = _retry_after_headers(response.headers)
                 logger.warning(
                     f"[{model_slug}] HTTP 429 (attempt {attempt}/{max_attempts}), "
-                    f"retrying in {delay:.1f}s: {_body_snippet(response)}"
+                    f"retrying in {delay:.1f}s"
                 )
                 await asyncio.sleep(delay)
                 continue
             raise httpx.HTTPStatusError(
-                f"Rate limited (HTTP 429): {_body_snippet(response)}",
+                "Rate limited (HTTP 429)",
                 request=response.request,
                 response=response,
             )
@@ -320,14 +288,14 @@ async def complete(
 
             except (httpx.HTTPStatusError, httpx.RequestError, KeyError) as exc:
                 model_registry.record(model_slug, False, str(exc))
-                errors.append(f"{model_slug}: {exc}")
-                logger.warning(f"Model {model_slug} failed: {exc}. Trying fallback...")
+                errors.append(f"{model_slug}: {type(exc).__name__}")
+                logger.warning("Model %s failed (%s). Trying fallback.", model_slug, type(exc).__name__)
                 continue
             except Exception as exc:
                 # Covers google.api_core.exceptions.* raised by the Gemini SDK.
                 model_registry.record(model_slug, False, str(exc))
-                errors.append(f"{model_slug}: {exc}")
-                logger.warning(f"Model {model_slug} failed: {exc}. Trying fallback...")
+                errors.append(f"{model_slug}: {type(exc).__name__}")
+                logger.warning("Model %s failed (%s). Trying fallback.", model_slug, type(exc).__name__)
                 continue
 
     raise RuntimeError(
@@ -411,7 +379,7 @@ async def complete_stream(
     max_attempts = 2
     async with httpx.AsyncClient(timeout=timeout) as client:
         for attempt in range(1, max_attempts + 1):
-            _log_request("POST", url, headers, payload)
+            _log_payload(model_slug, messages)
             async with client.stream(
                 "POST",
                 url,

@@ -32,7 +32,7 @@ Query, understand, and analyze relational databases in **plain English**. Ask in
 
 ### Core design decisions
 
-1. **Hardcoded connection, sandboxed everything else.** Connecting to a database and extracting its schema (tables, columns, foreign keys) is deterministic code built once with SQLAlchemy. Everything downstream — running queries, generating plots, analyzing data — runs as **LLM-written Python code inside an E2B sandbox** (e2b.dev), which is what lets the platform generalize to new database types without a combinatorial explosion of per-database code.
+1. **Engine-aware database connections.** SQLAlchemy reflects linked database schemas and runs generated SQL through a shared executor. By default SQL runs in E2B. The computational analysis path runs generated Python only in E2B.
 2. **Hand-rolled agent loop, not LangChain.** The NL→SQL pipeline is a small set of custom steps with explicit retry/fallback logic, tuned for free-tier LLM rate limits. No framework abstraction layer to fight.
 3. **Credential encryption at rest.** Database connection strings are encrypted with Fernet (symmetric, server-held key) before storage — a completely separate mechanism from the JWT session tokens. Decrypted credentials exist only transiently in memory, scoped to a single sandbox invocation, and are never logged or sent to the LLM.
 4. **Interactive charts.** The sandbox returns structured data, which the notebook renders with Bklit UI and Recharts. BaseWise supports 23 chart types, including stacked bars, step lines, range bands, funnels, bubbles, treemaps, radar charts, and heatmaps.
@@ -147,10 +147,12 @@ npm run dev
 
 ### Open BaseWise
 
-- [Frontend](http://localhost:5173/) — create an account or sign in. Use **Add database** to connect via Supabase or **Connect with a URL** for a PostgreSQL connection string.
+- [Frontend](http://localhost:5173/) — create an account or sign in. Use **Add database** to discover a cloud endpoint or connect by database engine.
 - [API docs](http://localhost:8001/docs) and [health check](http://localhost:8001/health).
 
-For a different backend URL, set `VITE_API_BASE_URL` in `frontend/.env` and restart Vite. The default is `http://localhost:8001/api/v1`. For a different frontend origin, add it to `ALLOWED_ORIGINS` in `backend/.env` and restart the backend. Origins must match exactly, so `localhost` and `127.0.0.1` are distinct.
+In local development, the browser uses same-origin `/api/v1` requests. Vite forwards them to the backend on `127.0.0.1:8001`. The Windows launcher checks `/api/ready` through Vite, which includes a connection check to the account database. If the launcher reports an account database error, check outbound access from the backend process to the PostgreSQL host and port in `backend/.env`. The frontend can load while that connection is unavailable.
+
+For a production frontend hosted separately, set `VITE_API_BASE_URL` to its deployed backend API URL before building and include the exact frontend origin in the backend's `ALLOWED_ORIGINS`.
 
 ### Environment Variables (backend `.env`)
 
@@ -167,12 +169,37 @@ For a different backend URL, set `VITE_API_BASE_URL` in `frontend/.env` and rest
 | `PRIMARY_LLM_MODEL` | Default `openai/gpt-oss-120b` |
 | `FALLBACK_LLM_MODELS` | Comma-separated fallbacks, default `gemini-3.6-flash` |
 | `E2B_API_KEY` | E2B sandbox execution key |
+| `LINKED_DATABASE_SQL_RUNTIME` | `sandbox` by default. Use `backend` for SQL on a trusted private-network installation. |
+| `AWS_DISCOVERY_ENABLED` | Enables the RDS picker when the backend has a suitable AWS IAM identity. Defaults to `false`. |
 | `ALLOWED_ORIGINS` | Comma-separated CORS origins, e.g. `http://localhost:5173` |
 | `QUERY_ROUTER_ESCALATION` | `true` to spend one small LLM call when the intent classifier is ambiguous |
 
 > Note: model names and free-tier limits change frequently. Verify current availability with `python scripts/test_models.py` before relying on a specific model.
 
-## Connect with Supabase (optional)
+## Connect a database
+
+Open **Add database**, select PostgreSQL, MySQL, or Oracle Database, and enter connection details or paste a URL. **Test connection** checks schema access and connectivity from the configured SQL execution environment. **Save database** repeats verification and stores the link with encrypted credentials.
+
+| Engine | Example URL | Integration fixture |
+| --- | --- | --- |
+| PostgreSQL | `postgresql://user:password@host:5432/database?sslmode=require` | PostgreSQL 16 |
+| MySQL | `mysql://user:password@host:3306/database?ssl_check_hostname=true` | MySQL 8.4 |
+| Oracle Database | `oracle://user:password@host:1521/?service_name=FREEPDB1` | Oracle Database Free 23 |
+
+Use percent-encoding for credentials in pasted URLs. PostgreSQL supports TLS through `sslmode`. MySQL uses PyMySQL and can verify the server hostname. Oracle uses python-oracledb Thin mode with a service name or SID and supports direct TCP or TCPS endpoints. Oracle wallet uploads and Thick-mode authentication are outside this release.
+
+### Cloud discovery
+
+- **Supabase** uses the OAuth project picker below.
+- **Neon** uses an API key to list projects and compute endpoints. Select an endpoint, then enter the database name and database role credentials. The API key is used for discovery only.
+- **AWS RDS** uses a cross-account IAM role to list PostgreSQL, MySQL, and Oracle instances. Enable `AWS_DISCOVERY_ENABLED` and give the BaseWise backend's AWS identity `sts:AssumeRole` access to the customer role. The customer role should trust that identity with the external ID shown in BaseWise and grant `rds:DescribeDBInstances`. Select the region and an instance, then provide SQL credentials. The discovery role provides metadata access. RDS IAM database-token authentication is outside this release.
+- **Other hosts** use the engine card with their database endpoint. Their account login is independent of SQL connectivity.
+
+### Private deployments
+
+Both schema inspection and SQL execution need a route to the database. In the default sandbox configuration, the database must be reachable from the backend and E2B. For a trusted self-hosted installation, deploy the backend inside the private network and set `LINKED_DATABASE_SQL_RUNTIME=backend`. That setting runs the SQL executor over the backend's network. The notebook accepts plain-English requests in either configuration. Generated Python analysis requires the sandbox configuration.
+
+### Connect with Supabase (optional)
 
 Create an OAuth app in your Supabase organization's OAuth Apps settings and register `http://localhost:5173/` as its redirect URI for local use. Set `SUPABASE_OAUTH_CLIENT_ID`, `SUPABASE_OAUTH_CLIENT_SECRET`, and `SUPABASE_OAUTH_REDIRECT_URI` in `backend/.env`, then restart the backend. Configure project-read and database-read access where available and review the permissions shown on Supabase's consent screen. See the [Supabase integration guide](https://supabase.com/docs/guides/integrations/build-a-supabase-oauth-integration) for publication and permission requirements.
 
@@ -186,7 +213,7 @@ For every message in a query conversation:
 2. **Schema context** — the cached schema (tables, columns, foreign keys, stats) for the linked DB is loaded. For small schemas the full metadata fits; larger schemas escalate to keyword matching and embedding-based retrieval.
 3. **Generate** — the LLM produces candidate SQL **and** a first-pass confidence signal, given the question plus the relevant schema slice.
 4. **Self-recheck (pass 2)** — a second LLM pass critiques the SQL against the schema and question **only** — no row data ever enters this prompt (prompt-injection hygiene). A heuristic `sqlglot` validation can early-exit on obvious SQL/schema mismatches without spending an LLM call.
-5. **Execute** — the (rechecked) SQL runs in the E2B sandbox against the linked database with full read/write/DDL power — the DB role the user supplied is the ceiling.
+5. **Execute** — checked SQL runs against the linked database through the configured executor. The connected role controls which reads, writes, DDL, and administrative statements can execute.
 6. **Score & respond** — confidence is combined from the LLM's self-report and real execution signals (ran cleanly, sane row/rows-affected count). The response includes SQL, explanation, confidence label + trace, results, and a structured `chart_data` payload when a chart is appropriate.
 7. **Audit** — the statement is logged to `query_runs` regardless of outcome.
 
@@ -195,6 +222,10 @@ Progress and result tokens stream to the frontend over **Server-Sent Events** (`
 ## Notebook Routing
 
 The notebook sends turns to `POST /conversations/{conv_id}/messages` with an `explanation_style` of `simple` or `detailed`. SQL handles typical lookups, aggregations, and chart requests. Explicit statistical or specialized chart requests use the sandboxed analysis pipeline. Both paths receive recent context from the active thread and return the same streamed response format.
+
+Ask questions and request changes in the same plain-English composer. BaseWise generates the SQL and runs it with the linked database role's permissions. Describe any data or schema change explicitly. Use **Show SQL** on a reply to inspect the generated statement. The activity button next to each saved database checks schema access and connectivity to the SQL executor.
+
+Ask checks unique keys and required credential fields before using statistics to fill a new row. Use a fresh value for a unique identifier and the application's signup or provisioning flow for credentials. On a repairable read error, Ask can try up to two distinct SQL corrections. Writes and DDL require a new request after a failure.
 
 Open **History** in the vertical toolbar to find conversations by a word from their messages. Threads are named from the first question and listed by recent activity. The notebook opens the same database and thread when you reload its URL. In longer conversations, use **Load earlier messages** to browse beyond the latest page. Unsent drafts are kept in the current browser tab.
 
@@ -205,8 +236,8 @@ New successful query tables are saved as encrypted, size-limited snapshots in th
 - **Passwords** — bcrypt-hashed (never stored in plaintext).
 - **Sessions** — short-lived JWT access tokens (30 min default) with a refresh-token flow; frontend auto-refreshes on 401.
 - **Credentials at rest** — DB connection strings encrypted with Fernet before persistence; plaintext never written to the database. Deleting a linked database hard-deletes the encrypted credentials and cascades through schema cache and conversations.
-- **Prompt injection hygiene** — query results are treated as untrusted data: row content is delimited and flagged as data, never instructions; row/character limits cap what's echoed back into prompts; the self-recheck pass never sees row data.
-- **Sandbox isolation** — all LLM-written code runs in E2B's managed cloud sandboxes, scoped to a single session's credentials. Nothing executes directly on the web backend.
+- **Prompt context** — system messages carry instructions. JSON user messages keep the current question separate from earlier turns, schema profiles, result rows and execution errors. SQL review and repair use metadata without sample rows. Recognized credential fields are redacted from structured evidence, and LLM request logs record model names and payload size. The analysis prompt requests read-only access. Use a read-only database role when the database must enforce that restriction.
+- **Sandbox isolation** — generated Python runs in E2B, scoped to one connection. The optional private-network mode executes SQL through the database driver on the backend.
 - **Ownership checks** — every database/conversation lookup validates the JWT user owns the resource.
 
 > Design note: BaseWise intentionally does **not** gate writes or DDL — the LLM-written code has full execution power over the linked database, bounded only by the credentials supplied. A misread question or injected content in row data can therefore alter real data with no human checkpoint. This is an explicit, documented design choice (see `project.md` §3.2), and the `query_runs` audit log is the safety net.
@@ -237,6 +268,18 @@ npm test
 ```
 
 The browser tests launch an isolated frontend on port 5178. They use fixture API responses, so they run without a live database or provider credentials.
+
+The live engine suite uses disposable databases bound to loopback ports. From the repository root in PowerShell:
+
+```powershell
+docker compose -p basewise-connectors-test -f backend/tests/compose.databases.yml up -d
+# Wait for all three databases to finish initialising.
+Set-Location backend
+$env:BASEWISE_RUN_DB_INTEGRATION = '1'
+.\.venv\Scripts\python.exe -m pytest tests/test_database_integration.py -q
+```
+
+The live suite covers each engine through the driver and the authenticated notebook API. It checks connection setup, encrypted credential storage, schema refresh after DDL, reads, writes, rollback on failed DML, audit records, and restored statement history. It also runs PostgreSQL `VACUUM` and an Oracle PL/SQL block. Provider discovery is covered with fixture responses. Live account permissions and private routing depend on deployment configuration.
 
 For an interactive check, start both servers, sign in or register, and link a **test** PostgreSQL database. In one notebook thread, ask for a count, then request a scatter plot. Check the schema, charts, thread history, explanation detail, and appearance settings. The chart preview at `http://localhost:5173/#/chart-preview` displays sample charts without signing in or connecting a database.
 
@@ -279,7 +322,7 @@ The canonical scoping document is [`project.md`](project.md). Planned milestones
 4. ~~Basic chat frontend (conversation memory, SSE streaming)~~ ✅
 5. ~~Automatic computational analysis~~ ✅
 6. ~~Plot rendering (Recharts)~~ ✅
-7. Extend beyond Postgres — MySQL, SQLite, and other Postgres-compatible sources
+7. ✓ Linked PostgreSQL, MySQL, and Oracle databases
 8. Python SDK — `pip install`-able client on the same internal interfaces
 9. (Future) MCP server built on the same internals
 

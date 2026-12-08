@@ -150,7 +150,7 @@ export function ChatWindow({ conversationId, databaseName, accountEmail, title, 
         setMessages(current => current.filter(item => item.id !== streamId));
         setError(message || 'The request failed. Try again.');
         finish();
-      }
+      },
     );
   }
 
@@ -161,7 +161,7 @@ export function ChatWindow({ conversationId, databaseName, accountEmail, title, 
       <header className="chat-heading">
         <div>
           <h1>Query notebook</h1>
-          <p>{title && title !== 'New conversation' ? title : 'Ask questions in plain English and explore the results.'}</p>
+          <p>{title && title !== 'New conversation' ? title : 'Ask about your data or describe a change in plain English.'}</p>
         </div>
       </header>
       <div className="chat-scroll-frame">
@@ -214,7 +214,7 @@ export function ChatWindow({ conversationId, databaseName, accountEmail, title, 
           <textarea
             rows={1}
             aria-label="Ask your database a question"
-            placeholder={`Ask a question or follow-up about ${databaseName}…`}
+            placeholder={`Ask about ${databaseName} or describe a change…`}
             value={prompt}
             onChange={event => setPrompt(event.target.value)}
             onKeyDown={event => {
